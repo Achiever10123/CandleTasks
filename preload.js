@@ -15,7 +15,6 @@ contextBridge.exposeInMainWorld('api', {
   pruneStreak: (streak) => ipcRenderer.invoke('prune-streak', streak),
   setMini: (on) => ipcRenderer.invoke('set-mini', on),
   onOpenView: (cb) => ipcRenderer.on('open-view', (_e, v) => cb(v)),
-  setOpacity: (v) => ipcRenderer.invoke('set-opacity', v),
   minimizeWindow: () => ipcRenderer.invoke('minimize-window'),
   closeWindow: () => ipcRenderer.invoke('close-window'),
   // streak / notifications / badges
@@ -38,5 +37,8 @@ contextBridge.exposeInMainWorld('api', {
   installUpdate: () => ipcRenderer.invoke('update-install'),
   updateLater: () => ipcRenderer.invoke('update-later'),
   openReleasePage: () => ipcRenderer.invoke('update-open-page'),
+  reportIssue: (payload) => ipcRenderer.invoke('report-issue', payload),
+  takeFreezeNotice: () => ipcRenderer.invoke('take-freeze-notice'),
+  alarmRing: () => ipcRenderer.invoke('alarm-ring'),
   onUpdateStatus: (cb) => ipcRenderer.on('update-status', (_e, st) => cb(st))
 });

@@ -2,7 +2,10 @@ const { app, BrowserWindow, ipcMain, Notification, screen, dialog, Tray, Menu, n
 const path = require('path');
 const fs = require('fs');
 const crypto = require('crypto');
+const os = require('os');
 const NLP = require('./nlp.js');
+const StreakRules = require('./streak-rules.js');
+const AlarmRules = require('./alarm-rules.js');
 
 // ── File paths ────────────────────────────────────────────────────
 const userDataPath     = app.getPath('userData');
@@ -70,9 +73,13 @@ const defaultSettings = {
   autoUpdate: true,
   weeklyReview: true,
   reviewTime: '18:00',
+  streakNudge: true,          // evening nudge when today's task is still missing and a streak is running
+  nudgeTime: '20:00',
+  alarmSound: 'beep',
+  alarmVolume: 0.7,
   miniMode: false,
   miniBounds: { width: 320, height: 320, x: null, y: null },
-  windowOpacity: 1,
+  lastVersion: '',            // app version that last ran here (decides the free streak freeze after an update)
   syncFolder: '',
   windowBounds: { width: 320, height: 580, x: null, y: null }
 };
@@ -94,6 +101,7 @@ function loadSettings() {
       }
     } catch (e) {}
   }
+  delete settingsCache.windowOpacity;                    // the opacity setting was removed: forget any saved value
   return JSON.parse(JSON.stringify(settingsCache));      // callers mutate their copy, then call saveSettings
 }
 
@@ -111,7 +119,8 @@ function saveSettings(settings) {
 
 // Whitelist + type-check anything that arrives from the renderer or from a backup file.
 const BOOL_SETTINGS = ['alwaysOnTop', 'darkMode', 'reminderEnabled', 'minimizeToTray', 'soundEnabled',
-  'notifyOverdue', 'globalQuickAdd', 'compactMode', 'launchAtLogin', 'weeklyReview', 'autoUpdate'];
+  'notifyOverdue', 'globalQuickAdd', 'compactMode', 'launchAtLogin', 'weeklyReview', 'autoUpdate', 'streakNudge'];
+const ALARM_SOUNDS = ['beep', 'chime', 'bell', 'digital', 'soft'];
 function sanitizeSettings(incoming) {
   const s = incoming && typeof incoming === 'object' ? incoming : {};
   const out = {};
@@ -120,17 +129,12 @@ function sanitizeSettings(incoming) {
   if (['default', 'green', 'blue', 'red', 'custom', 'yellow'].includes(s.themeColor)) out.themeColor = s.themeColor;
   if (['default', 'glass', 'minimal', 'brutalism', 'bento'].includes(s.uiStyle)) out.uiStyle = s.uiStyle;
   if (typeof s.customColor === 'string' && /^#[0-9a-f]{6}$/i.test(s.customColor)) out.customColor = s.customColor;
-  for (const k of ['reminderTime', 'reviewTime']) {
+  if (ALARM_SOUNDS.includes(s.alarmSound)) out.alarmSound = s.alarmSound;
+  if (typeof s.alarmVolume === 'number' && isFinite(s.alarmVolume)) out.alarmVolume = Math.min(1, Math.max(0.1, s.alarmVolume));
+  for (const k of ['reminderTime', 'reviewTime', 'nudgeTime']) {
     if (typeof s[k] === 'string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(s[k])) out[k] = s[k];
   }
-  if (s.windowOpacity !== undefined && isFinite(Number(s.windowOpacity))) out.windowOpacity = clampOpacity(s.windowOpacity);
   return out;
-}
-
-function clampOpacity(v) {
-  const n = Number(v);
-  if (!isFinite(n)) return 1;
-  return Math.min(1, Math.max(0.3, n));
 }
 
 // ── Streak: stored next to tasks.json so it syncs too ─────────────
@@ -140,7 +144,7 @@ const streakPath = () => path.join(dataDir(), 'streak.json');
 let lastStreakHash = '';
 
 function emptyStreak() {
-  return { count: 0, lastCompletedDate: null, completedDates: [], freezes: 0, frozenDates: [], best: 0, doneByDate: {}, journal: [] };
+  return { count: 0, lastCompletedDate: null, completedDates: [], freezes: 0, frozenDates: [], pauses: [], best: 0, doneByDate: {}, journal: [] };
 }
 
 function readStreakFile(p) {
@@ -151,6 +155,17 @@ function readStreakFile(p) {
 }
 
 // Union the history; the side with the most recent activity owns the count.
+// Pauses from both copies. The same pause seen twice keeps the version that has ended; pauses that started
+// before the last completed day are ignored when the streak is worked out, so a stale copy cannot revive one.
+function mergePauses(a, b) {
+  const byFrom = new Map();
+  for (const p of [...StreakRules.cleanPauses(a), ...StreakRules.cleanPauses(b)]) {
+    const old = byFrom.get(p.from);
+    if (!old || (old.to === null && p.to !== null) || (old.to !== null && p.to !== null && p.to < old.to)) byFrom.set(p.from, p);
+  }
+  return StreakRules.cleanPauses([...byFrom.values()]);
+}
+
 function mergeStreak(a, b) {
   a = a || emptyStreak();
   b = b || emptyStreak();
@@ -166,6 +181,7 @@ function mergeStreak(a, b) {
     completedDates: dates,
     freezes: Math.max(0, Math.min(3, base.freezes || 0)),
     frozenDates: frozen,
+    pauses: mergePauses(a.pauses, b.pauses),
     best: Math.max(a.best || 0, b.best || 0, base.count || 0),
     doneByDate: done,
     journal: Array.isArray(base.journal) ? base.journal : []
@@ -185,7 +201,7 @@ function pruneFutureStreak(s) {
   const fut = d => d > today;
   const futureKeys = Object.keys(s.doneByDate || {}).filter(fut);
   const hasFuture = (s.lastCompletedDate && fut(s.lastCompletedDate)) ||
-    (s.completedDates || []).some(fut) || (s.frozenDates || []).some(fut) ||
+    (s.completedDates || []).some(fut) || (s.frozenDates || []).some(fut) || (s.pauses || []).some(p => fut(p.from)) ||
     futureKeys.length || (s.journal || []).some(e => fut(e.date));
   if (!hasFuture) return { streak: s, changed: false };
 
@@ -196,6 +212,7 @@ function pruneFutureStreak(s) {
   out.frozenDates = (s.frozenDates || []).filter(d => !fut(d));
   out.doneByDate = Object.fromEntries(Object.entries(s.doneByDate || {}).filter(([d]) => !fut(d)));
   out.journal = (s.journal || []).filter(e => !fut(e.date));
+  out.pauses = StreakRules.cleanPauses(s.pauses).filter(p => !fut(p.from)).map(p => (p.to && fut(p.to) ? { from: p.from, to: null } : p));
 
   if (futureEntries.length) {                         // exact: go back to the state before the first future day
     const e = futureEntries[0];
@@ -226,6 +243,31 @@ function saveStreak(data) {
   if (streakPath() !== localStreakPath()) {
     try { fs.writeFileSync(localStreakPath(), json); } catch (e) {}
   }
+}
+
+// ── Free streak freeze: 1 for every new user and 1 after every successful app update ──
+// settings.lastVersion remembers which version last ran here. When it is different from the running version, the
+// app is either brand new here (new user) or has just been updated, so one freeze is added (never above the cap).
+let freezeNotice = null;          // 'new' | 'update' | null, shown once by the window as a toast
+
+function grantVersionFreeze() {
+  const settings = loadSettings();
+  const cur = app.getVersion();
+  if (settings.lastVersion === cur) return;
+  if (settings.lastVersion && !updater._internal.isNewer(cur, settings.lastVersion)) {    // a downgrade is not an update
+    settings.lastVersion = cur; saveSettings(settings); return;
+  }
+  const isNewUser = !settings.lastVersion && !fs.existsSync(streakPath()) && !fs.existsSync(localStreakPath());
+  try {
+    const pruned = pruneFutureStreak(loadStreak());
+    const s = pruned.streak;
+    if (StreakRules.grantFreeze(s, localToday())) {
+      saveStreak(s);
+      freezeNotice = isNewUser ? 'new' : 'update';
+    } else if (pruned.changed) saveStreak(s);
+  } catch (e) {}
+  settings.lastVersion = cur;
+  saveSettings(settings);
 }
 
 // ══════════════════════════════════════════════════════════════════
@@ -259,7 +301,7 @@ let dataLoadFailed = false;   // tasks.json exists but could not be read: refuse
 
 function defaultData() {
   const id = uid();
-  return { version: 2, lists: [{ id, name: 'Tasks' }], activeListId: id, tasks: [], tagColors: {} };
+  return { version: 2, lists: [{ id, name: 'Tasks' }], activeListId: id, tasks: [], tagColors: {}, alarms: [] };
 }
 
 const DATE_RE = /^\d{4}-\d{2}-\d{2}$/;
@@ -324,7 +366,7 @@ function normalizeData(d) {
       if (/^#[0-9a-f]{6}$/i.test(String(v)) && String(k).length <= 24) tagColors[String(k).toLowerCase()] = String(v).toLowerCase();
     }
   }
-  return { version: 2, lists, activeListId, tasks, tagColors };
+  return { version: 2, lists, activeListId, tasks, tagColors, alarms: AlarmRules.normalizeList(d.alarms) };
 }
 
 // Legacy markdown table → tasks (migration only)
@@ -663,7 +705,6 @@ function createWindow() {
 
   mainWindow.once('ready-to-show', () => {
     applySnap(settings.snapPosition);
-    mainWindow.setOpacity(clampOpacity(settings.windowOpacity));
     if (!startHidden) mainWindow.show();       // opened at login with the tray on: stay in the tray
     refreshBadges();
   });
@@ -751,7 +792,6 @@ function registerGlobalShortcut(enabled) {
 function applySettingsEffects(settings, opts = {}) {
   if (mainWindow) {
     mainWindow.setAlwaysOnTop(settings.alwaysOnTop);
-    mainWindow.setOpacity(clampOpacity(settings.windowOpacity));
     if (!opts.keepPosition) applySnap(settings.snapPosition);
   }
   if (settings.minimizeToTray) createTray();
@@ -764,7 +804,7 @@ function applySettingsEffects(settings, opts = {}) {
 const backupDir = () => path.join(app.getPath('documents'), 'CandleTasks Backups');
 const PORTABLE_KEYS = ['alwaysOnTop', 'snapPosition', 'darkMode', 'reminderEnabled', 'reminderTime',
   'themeColor', 'customColor', 'uiStyle', 'compactMode', 'minimizeToTray', 'soundEnabled', 'notifyOverdue',
-  'globalQuickAdd', 'weeklyReview', 'reviewTime', 'windowOpacity'];
+  'globalQuickAdd', 'weeklyReview', 'reviewTime', 'streakNudge', 'nudgeTime', 'alarmSound', 'alarmVolume'];
 
 function portableSettings(s) {
   const o = {};
@@ -796,6 +836,7 @@ function cleanStreak(s) {
     completedDates: dates,
     freezes: Math.max(0, Math.min(3, Math.floor(Number(s.freezes) || 0))),
     frozenDates: Array.isArray(s.frozenDates) ? [...new Set(s.frozenDates.filter(isDate))].sort() : [],
+    pauses: StreakRules.cleanPauses(s.pauses),
     best: Math.min(100000, Math.max(0, Math.floor(Number(s.best) || 0), Math.floor(Number(s.count) || 0))),
     doneByDate: done,
     journal: (Array.isArray(s.journal) ? s.journal : []).filter(e => e && isDate(e.date)).slice(-30).map(e => ({
@@ -901,7 +942,6 @@ handle('set-mini', (_, on) => {
   }
   return true;
 });
-handle('set-opacity', (_, v) => { mainWindow?.setOpacity(clampOpacity(v)); return true; });
 
 handle('get-streak', () => {
   const r = pruneFutureStreak(loadStreak());
@@ -952,6 +992,60 @@ handle('quick-add', (_, payload) => {
   return true;
 });
 handle('close-quick', () => { if (quickWin && !quickWin.isDestroyed()) quickWin.close(); return true; });
+
+handle('take-freeze-notice', () => { const n = freezeNotice; freezeNotice = null; return n; });
+
+// Report a bug or ask for a feature: opens a pre-filled "new issue" page on the project's GitHub in the browser
+// (a free GitHub account is needed to post it). Only the fixed github.com address from package.json is ever opened.
+function issueRepo() {
+  try { const r = updater._internal.parseRepo(require('./package.json')); if (r) return r; } catch (e) {}
+  return { owner: 'Achiever10123', repo: 'CandleTasks' };
+}
+function buildIssueUrl(opts, info, repo = issueRepo()) {
+  opts = opts && typeof opts === 'object' ? opts : {};
+  info = info && typeof info === 'object' ? info : {};
+  const feature = opts.type === 'feature';
+  const clean = (v, n) => String(v == null ? '' : v).replace(/\r\n?/g, '\n').slice(0, n).trim();
+  let title = clean(opts.title, 120).replace(/\s+/g, ' ');
+  const prefix = feature ? 'Feature request: ' : 'Bug: ';
+  if (!title.toLowerCase().startsWith(prefix.toLowerCase())) title = prefix + title;
+  const details = clean(opts.details, 2500), extra = clean(opts.extra, 1500);
+  const lines = feature
+    ? ['**What would you like to see?**', details, '', '**Why would it help?**', extra]
+    : ['**What happened?**', details, '', '**Steps to reproduce**', extra || '1. ', '', '**What did you expect to happen?**', ''];
+  if (opts.includeInfo !== false) {
+    lines.push('', '---', `CandleTasks ${clean(info.version, 20)} (${clean(info.build, 20)})`, `${clean(info.platform, 20)} ${clean(info.release, 40)} ${clean(info.arch, 20)}`);
+  }
+  const labels = feature ? 'enhancement' : 'bug';
+  const enc = encodeURIComponent;
+  const base = `https://github.com/${repo.owner}/${repo.repo}/issues/new`;
+  let body = lines.join('\n');
+  let url = `${base}?title=${enc(title)}&body=${enc(body)}&labels=${labels}`;
+  while (url.length > 7000 && body.length > 200) {              // GitHub rejects very long addresses: trim the text, not the title
+    body = body.slice(0, Math.floor(body.length * 0.8));
+    url = `${base}?title=${enc(title)}&body=${enc(body)}&labels=${labels}`;
+  }
+  return url;
+}
+handle('report-issue', (_, opts) => {
+  const url = buildIssueUrl(opts, {
+    version: app.getVersion(), build: app.isPackaged ? (process.env.PORTABLE_EXECUTABLE_FILE ? 'portable' : 'installed') : 'dev',
+    platform: process.platform, release: os.release(), arch: process.arch
+  });
+  shell.openExternal(url);
+  return true;
+});
+
+// An alarm is ringing: bring the window to the front (it may be hidden in the tray) and flash the taskbar
+handle('alarm-ring', () => {
+  const win = mainWindow;
+  if (!win || win.isDestroyed()) return false;
+  if (win.isMinimized()) win.restore();
+  win.show();
+  win.focus();
+  try { win.flashFrame(true); win.once('focus', () => { try { win.flashFrame(false); } catch (e) {} }); } catch (e) {}
+  return true;
+});
 
 handle('send-notification', (_, opts) => {
   const o = opts && typeof opts === 'object' ? opts : {};
@@ -1048,6 +1142,7 @@ app.whenReady().then(() => {
   if (!gotLock) return;                      // a second copy must not touch the data files or the shortcut
   session.defaultSession.setPermissionRequestHandler((_wc, _perm, cb) => cb(false));
   loadData();            // runs the v1 → v2 migration early if needed
+  grantVersionFreeze();  // before the window asks for the streak
   createWindow();
   startWatching();
   const settings = loadSettings();
@@ -1063,4 +1158,4 @@ app.on('window-all-closed', () => {
 });
 
 // Pure helpers exported for tests (test/main.test.js stubs 'electron')
-module.exports = { normalizeData, normalizeTask, cleanStreak, mergeStreak, pruneFutureStreak, sanitizeSettings, cleanDate };
+module.exports = { normalizeData, normalizeTask, cleanStreak, mergeStreak, pruneFutureStreak, sanitizeSettings, cleanDate, grantVersionFreeze, buildIssueUrl, mergeStreak };

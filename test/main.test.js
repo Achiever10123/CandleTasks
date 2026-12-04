@@ -68,9 +68,19 @@ test('cleanStreak handles non-objects', () => {
 test('sanitizeSettings keeps only known, well-typed keys', () => {
   const s = main.sanitizeSettings({
     darkMode: true, alwaysOnTop: 'yes', syncFolder: 'C:\\evil', themeColor: 'purple', uiStyle: 'bento', snapPosition: '../x',
-    customColor: '#c97b2a', reminderTime: '09:00', reviewTime: '25:99', windowOpacity: 5, __proto__x: 1, evil: { a: 1 }
+    customColor: '#c97b2a', reminderTime: '09:00', reviewTime: '25:99', windowOpacity: 0.5, lastVersion: '9.9.9', __proto__x: 1, evil: { a: 1 }
   });
-  assert.deepEqual(Object.keys(s).sort(), ['customColor', 'darkMode', 'reminderTime', 'uiStyle', 'windowOpacity']);
-  assert.ok(s.windowOpacity <= 1);
+  assert.deepEqual(Object.keys(s).sort(), ['customColor', 'darkMode', 'reminderTime', 'uiStyle']);
+  assert.ok(!('windowOpacity' in s), 'the opacity setting was removed');
+  assert.ok(!('lastVersion' in s), 'the renderer cannot change which version last ran');
   assert.deepEqual(main.sanitizeSettings(null), {});
+});
+
+test('normalizeData keeps valid alarms and drops unusable ones', () => {
+  const d = main.normalizeData({
+    lists: [{ id: 'a', name: 'L' }], tasks: [],
+    alarms: [{ id: 'w', time: '07:30', repeat: 'daily', label: 'Wake up' }, { id: 'bad', time: '99:99', repeat: 'daily' }, null, 'x']
+  });
+  assert.equal(d.alarms.length, 1); assert.equal(d.alarms[0].label, 'Wake up');
+  assert.deepEqual(main.normalizeData({}).alarms, []);
 });

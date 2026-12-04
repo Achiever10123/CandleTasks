@@ -54,6 +54,9 @@
         <svg class="snd-on" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M19 5a10 10 0 0 1 0 14"/></svg>
         <svg class="snd-off" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" fill="currentColor"/><line x1="23" y1="9" x2="17" y2="15"/><line x1="17" y1="9" x2="23" y2="15"/></svg>
       </button>
+      <button class="tb-btn" id="alarm-btn" title="Alarms">
+        <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+      </button>
       <button class="tb-btn" id="help-btn" title="Help &amp; shortcuts (F1)">
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="M9.1 9a3 3 0 0 1 5.8 1c0 2-3 3-3 3"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
       </button>
@@ -198,13 +201,6 @@
       </select>
     </div>
     <div class="setting-row">
-      <span>Window opacity</span>
-      <div class="range-wrap">
-        <input type="range" id="set-opacity" min="40" max="100" step="5" value="100" />
-        <span class="range-val" id="opacity-val">100%</span>
-      </div>
-    </div>
-    <div class="setting-row">
       <span>Launch at login</span>
       <label class="toggle"><input type="checkbox" id="set-launch-login"/><span class="slider"></span></label>
     </div>
@@ -240,6 +236,32 @@
       <span>Reminder time</span>
       <input type="time" id="set-reminder-time" value="09:00" />
     </div>
+    <div class="setting-row">
+      <span>Streak reminder in the evening</span>
+      <label class="toggle"><input type="checkbox" id="set-nudge"/><span class="slider"></span></label>
+    </div>
+    <div class="setting-row" id="nudge-time-row">
+      <span>Remind me at</span>
+      <input type="time" id="set-nudge-time" value="20:00" />
+    </div>
+    <div class="setting-row">
+      <span>Alarm sound</span>
+      <select id="set-alarm-sound">
+        <option value="beep">Beep</option>
+        <option value="chime">Chime</option>
+        <option value="bell">Bell</option>
+        <option value="digital">Digital</option>
+        <option value="soft">Soft</option>
+      </select>
+    </div>
+    <div class="setting-row">
+      <span>Alarm volume</span>
+      <div class="range-wrap">
+        <input type="range" id="set-alarm-volume" min="10" max="100" step="5" value="70" aria-label="Alarm volume" />
+        <span class="range-val" id="alarm-volume-val">70%</span>
+        <button type="button" class="download-btn" id="alarm-sound-test">Test</button>
+      </div>
+    </div>
     <div class="setting-row tasks-path-row">
       <span>Tasks file</span>
       <span class="tasks-path" id="tasks-path-label">...</span>
@@ -261,6 +283,13 @@
       <span class="tasks-path" id="upd-status">...</span>
       <div class="sync-actions">
         <button class="download-btn" id="upd-check">Check for updates</button>
+      </div>
+    </div>
+    <div class="setting-row tasks-path-row" id="report-row">
+      <span>Report</span>
+      <span class="tasks-path">Report a bug or ask for a feature. It opens GitHub, where you need a free account.</span>
+      <div class="sync-actions">
+        <button class="download-btn" id="report-open-btn">Report...</button>
       </div>
     </div>
     <div class="setting-row tasks-path-row" id="sync-row">
@@ -323,6 +352,12 @@
       <!-- Streak freezes left (filled in by renderFreezeInfo) -->
       <div class="modal-freeze" id="modal-freeze" aria-live="polite"></div>
 
+      <!-- Pause (vacation, illness): days do not count as missed while it is on -->
+      <div class="modal-pause" id="modal-pause">
+        <button type="button" class="pause-btn" id="streak-pause-btn">Pause streak</button>
+        <div class="pause-note" id="streak-pause-note"></div>
+      </div>
+
       <!-- History: week / month -->
       <div class="modal-tabs" id="modal-tabs">
         <button class="active" data-view="week">Week</button>
@@ -345,66 +380,266 @@
 
   <!-- ── Help Modal ─────────────────────────────────────────────── -->
   <div class="modal-overlay hidden" id="help-modal">
-    <div class="modal-card help-card" id="help-card">
-      <button class="modal-close" id="help-close">&#10005;</button>
-      <h2 class="help-title">Help &amp; shortcuts</h2>
+    <div class="modal-card help-card" id="help-card" role="dialog" aria-labelledby="help-title-h">
+      <button class="modal-close" id="help-close" aria-label="Close">&#10005;</button>
+      <h2 class="help-title" id="help-title-h">Help</h2>
+      <p class="help-lead">Tap a section to open it. Press <kbd>F1</kbd> any time to come back here.</p>
 
-      <h3 class="help-h">Keyboard shortcuts</h3>
-      <dl class="help-keys">
-        <div><dt><kbd>Ctrl</kbd><kbd>N</kbd></dt><dd>New task (focus the input)</dd></div>
-        <div><dt><kbd>Ctrl</kbd><kbd>F</kbd></dt><dd>Search tasks</dd></div>
-        <div><dt><kbd>Ctrl</kbd><kbd>Z</kbd></dt><dd>Undo last action</dd></div>
-        <div><dt><kbd>Enter</kbd></dt><dd>Add task / save an edit</dd></div>
-        <div><dt><kbd>Esc</kbd></dt><dd>Cancel edit, clear search, close windows</dd></div>
-        <div><dt><kbd>F1</kbd></dt><dd>Open this help</dd></div>
-        <div><dt><kbd>Ctrl</kbd><kbd>M</kbd></dt><dd>Mini mode on / off</dd></div>
-        <div><dt><kbd>&uarr;</kbd><kbd>&darr;</kbd></dt><dd>Select a task</dd></div>
-        <div><dt><kbd>Space</kbd></dt><dd>Complete the selected task</dd></div>
-        <div><dt><kbd>Del</kbd></dt><dd>Archive the selected task</dd></div>
-        <div><dt><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>N</kbd></dt><dd>Quick add from any app</dd></div>
-      </dl>
+      <details class="help-sec" open>
+        <summary>Quick start</summary>
+        <div class="help-body">
+          <ol class="help-steps">
+            <li><b>Type a task</b> and press <kbd>Enter</kbd>.</li>
+            <li><b>Use plain words</b> for dates and repeats. A preview shows what was understood.</li>
+            <li><b>Tick the circle</b> when it is done. Finish one task a day to grow your streak.</li>
+          </ol>
+          <p class="help-note">Examples to try:</p>
+          <div class="help-chips">
+            <code>call Sam fri 3pm</code>
+            <code>gym every mon wed fri</code>
+            <code>pay rent monthly on the 1st</code>
+            <code>water plants 3 days after done</code>
+            <code>report #work !high</code>
+          </div>
+          <p class="help-note"><code>#tag</code> adds a tag. <code>!high</code>, <code>!med</code> or <code>!low</code> sets the priority.</p>
+        </div>
+      </details>
 
-      <h3 class="help-h">Using the app</h3>
-      <ul class="help-list">
-        <li><b>Add a task:</b> type it and press Enter. Plain words work: <code>call Sam fri 3pm</code>, <code>pay rent monthly on the 1st</code>, <code>gym every mon wed fri</code>, <code>water plants 3 days after done</code>, <code>!high</code> for priority. A preview shows what was understood.</li>
-        <li><b>Tags:</b> write <code>#work</code> in the input to tag a task. Click any tag to filter by it.</li>
-        <li><b>Edit:</b> click a task's text to rename it.</li>
-        <li><b>Reorder:</b> drag a task up or down. Pinned tasks stay on top.</li>
-        <li><b>Pin:</b> the pin icon keeps a task at the top of its list.</li>
-        <li><b>Details:</b> the chevron opens notes, steps, tags, repeat, due date and move-to-list.</li>
-        <li><b>Due time:</b> add a time to get an alert at that moment. Overdue tasks show Tomorrow and Next week buttons to snooze them.</li>
-        <li><b>Views:</b> Today, Overdue and Next 7 days gather tasks from every list. Click a list tab to go back.</li>
-        <li><b>Priority &amp; sort:</b> set Low / Medium / High (the checkbox ring changes color), then sort by priority or due date next to the search box.</li>
-        <li><b>Tag colors:</b> right-click any tag to pick its color.</li>
-        <li><b>Mini mode:</b> the chevron beside Minimize shrinks the window to a quick input and today's tasks.</li>
-        <li><b>Move:</b> drag a task onto another list's tab to move it.</li>
-        <li><b>Repeat:</b> daily, weekly, or on days you pick (like Mon/Wed/Fri). A done task comes back by itself.</li>
-        <li><b>Lists:</b> use the tabs for separate boards. Double-click a tab to rename it.</li>
-        <li><b>Archive:</b> the box icon archives a task. Open "Archive" in the footer to restore tasks, delete them for good, or use Delete all.</li>
-        <li><b>Undo:</b> after archiving or deleting, tap Undo in the message or press Ctrl+Z.</li>
-      </ul>
+      <details class="help-sec">
+        <summary>Keyboard shortcuts</summary>
+        <div class="help-body">
+          <dl class="help-keys">
+            <div><dt><kbd>Ctrl</kbd><kbd>N</kbd></dt><dd>New task</dd></div>
+            <div><dt><kbd>Ctrl</kbd><kbd>F</kbd></dt><dd>Search tasks</dd></div>
+            <div><dt><kbd>Ctrl</kbd><kbd>Z</kbd></dt><dd>Undo the last action</dd></div>
+            <div><dt><kbd>Enter</kbd></dt><dd>Add a task or save an edit</dd></div>
+            <div><dt><kbd>Esc</kbd></dt><dd>Cancel, clear search, close windows</dd></div>
+            <div><dt><kbd>F1</kbd></dt><dd>Open this help</dd></div>
+            <div><dt><kbd>Ctrl</kbd><kbd>M</kbd></dt><dd>Mini mode on or off</dd></div>
+            <div><dt><kbd>&uarr;</kbd><kbd>&darr;</kbd></dt><dd>Select a task</dd></div>
+            <div><dt><kbd>Space</kbd></dt><dd>Complete the selected task</dd></div>
+            <div><dt><kbd>Del</kbd></dt><dd>Archive the selected task</dd></div>
+            <div><dt><kbd>Ctrl</kbd><kbd>Alt</kbd><kbd>N</kbd></dt><dd>Quick add from any app</dd></div>
+          </dl>
+        </div>
+      </details>
 
-      <h3 class="help-h">Streak</h3>
-      <ul class="help-list">
-        <li>Complete at least one task a day to grow your streak. If you miss a day, you get 1 grace day: your streak is safe.</li>
-        <li>Click the flame to see your week, month and stats.</li>
-        <li>Every 7 days you earn a streak freeze (up to 3). Miss another day in a row after the grace day and a freeze is used for each extra missed day. With no freezes left, your streak resets to 0.</li>
-        <li>The flame changes color at 3, 7, 14, 30, 60, 100 and 365 days, with a confetti burst each time.</li>
-      </ul>
+      <details class="help-sec">
+        <summary>Working with tasks</summary>
+        <div class="help-body">
+          <ul class="help-list">
+            <li><b>Edit:</b> click a task's text to rename it.</li>
+            <li><b>Details:</b> the chevron opens notes, steps, tags, repeat, due date and move-to-list.</li>
+            <li><b>Reorder:</b> drag a task up or down.</li>
+            <li><b>Pin:</b> the pin icon keeps a task at the top of its list.</li>
+            <li><b>Move:</b> drag a task onto another list's tab.</li>
+            <li><b>Priority:</b> Low, Medium or High. The checkbox ring changes color.</li>
+            <li><b>Sort:</b> by priority or due date, next to the search box.</li>
+            <li><b>Archive:</b> the box icon archives a task. Open Archive in the footer to restore tasks or delete them for good.</li>
+            <li><b>Undo:</b> tap Undo in the message, or press <kbd>Ctrl</kbd><kbd>Z</kbd>.</li>
+          </ul>
+        </div>
+      </details>
 
-      <h3 class="help-h">Other</h3>
-      <ul class="help-list">
-        <li><b>Sync:</b> in Settings, choose a folder inside Dropbox or OneDrive to share your tasks and streak between computers.</li>
-        <li><b>Tray:</b> with "Minimize to tray" on, right-click the tray icon for Quick add. Overdue tasks show as a number badge.</li>
-        <li><b>Weekly review:</b> on Sundays you get a summary notification. Click it to open your stats.</li>
-        <li><b>Launch at login:</b> Settings; works in the installed app.</li>
-        <li><b>Sound:</b> the speaker icon in the header mutes or unmutes sounds.</li>
-        <li><b>Compact mode:</b> smaller rows for a small pinned window (Settings).</li>
-        <li><b>Colors:</b> pick a theme color or choose your own in Settings.</li>
-        <li><b>Opacity:</b> make the window see-through in Settings.</li>
-        <li><b>Backup:</b> Settings has one-click backup and restore of all your data.</li>
-        <li><b>Overdue:</b> you get a desktop alert when a task becomes overdue, and a red count in the footer.</li>
-      </ul>
+      <details class="help-sec">
+        <summary>Dates, repeats and views</summary>
+        <div class="help-body">
+          <ul class="help-list">
+            <li><b>Due time:</b> add a time to get an alert at that moment. Overdue tasks show Tomorrow and Next week buttons to snooze them.</li>
+            <li><b>Repeat:</b> daily, weekly, on days you pick, every N days, N days after done, or monthly on a day. A finished task comes back by itself.</li>
+            <li><b>Views:</b> Today, Overdue and Next 7 days gather tasks from every list. Click a list tab to go back.</li>
+            <li><b>Lists:</b> tabs are separate boards. Double-click a tab to rename it.</li>
+            <li><b>Tags:</b> click a tag to filter by it. Right-click a tag to pick its color.</li>
+          </ul>
+        </div>
+      </details>
+
+      <details class="help-sec">
+        <summary>Alarms</summary>
+        <div class="help-body">
+          <ul class="help-list">
+            <li><b>Open:</b> click the bell in the top bar, then <b>New alarm</b>.</li>
+            <li><b>Schedule:</b> once on a date, every day, weekdays, or the days you pick.</li>
+            <li><b>Link a task:</b> the alarm shows that task's name. If the task is already done, the alarm stays quiet.</li>
+            <li><b>When it rings:</b> you get a desktop alert and the window comes to the front. Choose Snooze or Dismiss.</li>
+            <li><b>From a task:</b> hover a task and click the bell to set an alarm for it. The bell stays lit while the task has one.</li>
+            <li><b>Sound:</b> each alarm has its own Sound switch. Pick the sound and volume in Settings. Alarms still ring when the speaker icon is muted.</li>
+            <li><b>After a restart:</b> alarms are saved. One missed while the app was closed rings when it opens (up to 12 hours late for one-time alarms, 1 hour for repeating ones).</li>
+          </ul>
+        </div>
+      </details>
+
+      <details class="help-sec">
+        <summary>Streak and freezes</summary>
+        <div class="help-body">
+          <ul class="help-list">
+            <li><b>Grow it:</b> complete at least one task a day. Click the flame for your week, month and stats.</li>
+            <li><b>Grace day:</b> if you miss a day, you get 1 grace day: your streak is safe.</li>
+            <li><b>Freezes:</b> every 3 days you earn a streak freeze (up to 3). Miss another day in a row after the grace day and a freeze is used for each extra missed day. With no freezes left, your streak resets to 0.</li>
+            <li><b>Pause:</b> going away or ill? Open the flame and press Pause streak. Days stay safe while it is on. It ends when you press Resume, finish a task, or after 30 days.</li>
+            <li><b>Evening reminder:</b> if you have a streak and no task done by the time set in Settings, you get a nudge. It stays quiet while paused.</li>
+            <li><b>Free freeze:</b> every new user starts with 1, and you get another after each app update (never above 3).</li>
+            <li><b>Flame colors:</b> the flame changes color at 3, 7, 14, 30, 60, 100 and 365 days, with a confetti burst each time.</li>
+          </ul>
+        </div>
+      </details>
+
+      <details class="help-sec">
+        <summary>Window and settings</summary>
+        <div class="help-body">
+          <ul class="help-list">
+            <li><b>Mini mode:</b> the chevron beside Minimize shrinks the window to a quick input and today's tasks.</li>
+            <li><b>Tray:</b> with Minimize to tray on, right-click the tray icon for Quick add. Overdue tasks show as a number badge.</li>
+            <li><b>Sound:</b> the speaker icon in the top bar mutes or unmutes app sounds.</li>
+            <li><b>Look:</b> Settings has dark mode, theme colors, UI styles and compact mode.</li>
+            <li><b>Sync:</b> choose a Dropbox or OneDrive folder in Settings to share tasks and streak between computers.</li>
+            <li><b>Backup:</b> one click in Settings backs up or restores all your data.</li>
+            <li><b>Weekly review:</b> on Sundays you get a summary notification. Click it to open your stats.</li>
+            <li><b>Launch at login:</b> in Settings. Works in the installed app only.</li>
+            <li><b>Bug or idea?</b> Settings has a Report button. Choose bug or feature request, and it opens a pre-filled issue on GitHub.</li>
+          </ul>
+        </div>
+      </details>
+    </div>
+  </div>
+
+  <!-- ── Alarms ─────────────────────────────────────────────────── -->
+  <div class="modal-overlay hidden" id="alarms-modal">
+    <div class="modal-card help-card" id="alarms-card" role="dialog" aria-labelledby="alarms-title">
+      <button class="modal-close" id="alarms-close" aria-label="Close">&#10005;</button>
+
+      <!-- List view -->
+      <div class="alarms-view" id="alarm-list-view">
+        <h2 class="help-title" id="alarms-title">Alarms</h2>
+        <p class="help-lead">They ring on time, even when CandleTasks is in the tray.</p>
+        <button class="alarm-add" id="alarm-new" type="button"><span aria-hidden="true">+</span> New alarm</button>
+        <div class="alarm-quick">
+          <span class="alarm-label-sm">Quick timer</span>
+          <div class="alarm-chips" id="alarm-quick">
+            <button type="button" class="alarm-chip-btn" data-mins="5">5 min</button>
+            <button type="button" class="alarm-chip-btn" data-mins="15">15 min</button>
+            <button type="button" class="alarm-chip-btn" data-mins="30">30 min</button>
+            <button type="button" class="alarm-chip-btn" data-mins="60">1 hour</button>
+          </div>
+        </div>
+        <div class="alarm-list" id="alarm-list"></div>
+        <div class="alarm-empty hidden" id="alarm-empty">
+          <svg width="34" height="34" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+          <p>No alarms yet.</p>
+          <p class="alarm-empty-sub">Tap a quick timer above, or make one for a time that suits you.</p>
+        </div>
+      </div>
+
+      <!-- Editor view -->
+      <div class="alarms-view hidden" id="alarm-editor-view">
+        <button class="alarm-back" id="alarm-back" type="button">&#8249; Alarms</button>
+        <h2 class="help-title" id="alarm-form-title">New alarm</h2>
+
+        <input type="time" id="alarm-time" class="alarm-time-input" value="09:00" aria-label="Time" />
+        <p class="alarm-preview" id="alarm-preview" aria-live="polite"></p>
+
+        <div class="alarm-field">
+          <span class="alarm-label-sm" id="alarm-repeat-lbl">Repeat</span>
+          <div class="alarm-seg" id="alarm-repeat" role="radiogroup" aria-labelledby="alarm-repeat-lbl">
+            <button type="button" role="radio" data-repeat="once">Once</button>
+            <button type="button" role="radio" data-repeat="daily">Daily</button>
+            <button type="button" role="radio" data-repeat="weekdays">Weekdays</button>
+            <button type="button" role="radio" data-repeat="days">Custom</button>
+          </div>
+        </div>
+
+        <div class="alarm-field" id="alarm-date-field">
+          <span class="alarm-label-sm">Date</span>
+          <div class="alarm-date-row">
+            <input type="date" id="alarm-date" aria-label="Date" />
+            <button type="button" class="alarm-chip-btn" id="alarm-today">Today</button>
+            <button type="button" class="alarm-chip-btn" id="alarm-tomorrow">Tomorrow</button>
+          </div>
+        </div>
+        <div class="alarm-field hidden" id="alarm-days-field">
+          <span class="alarm-label-sm">Days</span>
+          <div class="alarm-days" id="alarm-days"></div>
+        </div>
+
+        <label class="alarm-field" for="alarm-label">
+          <span class="alarm-label-sm">Label</span>
+          <input type="text" id="alarm-label" maxlength="80" placeholder="What is it for? (optional)" autocomplete="off" />
+        </label>
+        <label class="alarm-field" for="alarm-task">
+          <span class="alarm-label-sm">Link a task</span>
+          <select id="alarm-task"><option value="">No task</option></select>
+        </label>
+        <div class="alarm-switch-row">
+          <span>Play a sound</span>
+          <label class="toggle"><input type="checkbox" id="alarm-sound" checked aria-label="Play a sound" /><span class="slider"></span></label>
+        </div>
+
+        <div class="alarm-actions">
+          <button class="alarm-btn danger hidden" id="alarm-delete" type="button">Delete</button>
+          <span class="alarm-spacer"></span>
+          <button class="alarm-btn" id="alarm-cancel" type="button">Cancel</button>
+          <button class="alarm-btn primary" id="alarm-save" type="button">Save</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Alarm ringing -->
+  <div class="modal-overlay hidden" id="alarm-ring-modal">
+    <div class="modal-card alarm-ring-card" id="alarm-ring-card" role="alertdialog" aria-labelledby="alarm-ring-title" aria-describedby="alarm-ring-time">
+      <div class="alarm-ring-icon" aria-hidden="true">
+        <span class="alarm-pulse"></span>
+        <svg width="30" height="30" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+      </div>
+      <p class="alarm-ring-time" id="alarm-ring-time"></p>
+      <h2 class="alarm-ring-title" id="alarm-ring-title">Alarm</h2>
+      <p class="alarm-ring-note hidden" id="alarm-ring-note"></p>
+      <p class="alarm-ring-more hidden" id="alarm-ring-more"></p>
+      <button class="alarm-btn primary wide" id="alarm-dismiss" type="button">Dismiss</button>
+      <button class="alarm-btn wide hidden" id="alarm-task-done" type="button">Mark task done</button>
+      <div class="alarm-snooze">
+        <span>Snooze</span>
+        <button type="button" class="alarm-chip-btn" id="alarm-snooze-5">5 min</button>
+        <button type="button" class="alarm-chip-btn" id="alarm-snooze-10">10 min</button>
+        <button type="button" class="alarm-chip-btn" id="alarm-snooze-30">30 min</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ── Report: a bug or a feature request, sent to GitHub ─────── -->
+  <div class="modal-overlay hidden" id="report-modal">
+    <div class="modal-card report-card" id="report-card" role="dialog" aria-labelledby="report-title">
+      <button class="modal-close" id="report-close" aria-label="Close">&#10005;</button>
+      <h2 class="help-title" id="report-title">Report</h2>
+      <p class="help-lead">Tell us what went wrong or what you would like. This opens a new issue on GitHub with your words filled in, and you post it there.</p>
+
+      <div class="alarm-seg report-seg" id="report-type" role="radiogroup" aria-label="What are you sending?">
+        <button type="button" role="radio" data-type="bug">Report a bug</button>
+        <button type="button" role="radio" data-type="feature">Request a feature</button>
+      </div>
+
+      <label class="alarm-field" for="report-title-input">
+        <span class="alarm-label-sm">Title</span>
+        <input type="text" id="report-title-input" maxlength="120" autocomplete="off" />
+      </label>
+      <label class="alarm-field" for="report-details">
+        <span class="alarm-label-sm" id="report-details-label">What happened?</span>
+        <textarea id="report-details" rows="4" maxlength="2500"></textarea>
+      </label>
+      <label class="alarm-field" for="report-extra">
+        <span class="alarm-label-sm" id="report-extra-label">Steps to reproduce (optional)</span>
+        <textarea id="report-extra" rows="3" maxlength="1500"></textarea>
+      </label>
+      <label class="alarm-check">
+        <input type="checkbox" id="report-info" checked />
+        Include the app version and system (no personal data)
+      </label>
+      <p class="alarm-preview bad hidden" id="report-error" role="alert"></p>
+      <div class="alarm-actions">
+        <span class="alarm-spacer"></span>
+        <button class="alarm-btn" id="report-cancel" type="button">Cancel</button>
+        <button class="alarm-btn primary" id="report-send" type="button">Open on GitHub</button>
+      </div>
     </div>
   </div>
 
@@ -431,6 +666,7 @@
 
   <script src="nlp.js"></script>
   <script src="streak-rules.js"></script>
+  <script src="alarm-rules.js"></script>
   <script src="app.js"></script>
 </body>
 </html>

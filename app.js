@@ -17,6 +17,7 @@ let selectedId = null;            // keyboard-selected task
 let smartView = null;             // null | 'today' | 'overdue' | 'week'  (gathers tasks from every list)
 let miniMode = false;
 let tagColors = {};               // tag (lower-case) -> #hex
+let alarms    = [];               // saved inside tasks.json, so alarms sync and are included in backups
 let sortMode = 'manual';          // 'manual' | 'priority' | 'due'
 try { const sm = localStorage.getItem('ct_sort'); if (['manual', 'priority', 'due'].includes(sm)) sortMode = sm; } catch (e) {}
 let archiveView = false;
@@ -252,6 +253,10 @@ async function init() {
   applyLoadedData(first);
   if (first.unreadable) setTimeout(watchUnreadable, 600);
   migrateStreak();
+  try {
+    const fn = await window.api.takeFreezeNotice();      // 1 free freeze for a new user / after an update
+    if (fn) showToast(fn === 'new' ? 'Welcome! You start with 1 free streak freeze.' : 'Thanks for updating! You got 1 free streak freeze.', null, null, 7000);
+  } catch (e) {}
 
   if (settings.uiStyle === 'minimal') settings.uiStyle = 'glass';   // legacy value
   miniMode = !!settings.miniMode;
@@ -297,6 +302,7 @@ function applyLoadedData(d) {
   lists = d.lists;
   tasks = d.tasks;
   tagColors = d.tagColors || {};
+  alarms = AlarmRules.normalizeList(d.alarms);
   activeListId = activeListId && lists.some(l => l.id === activeListId) ? activeListId : d.activeListId;
 }
 
@@ -307,7 +313,7 @@ function persist() {
     lastSaveWarn = Date.now();
     showToast('Could not save your tasks. Check that the tasks file is reachable (sync folder, disk space).', null, null, 7000);
   };
-  window.api.saveData({ version: 2, lists, activeListId, tasks, tagColors }).then(ok => { if (ok === false) warn(); }).catch(warn);
+  window.api.saveData({ version: 2, lists, activeListId, tasks, tagColors, alarms }).then(ok => { if (ok === false) warn(); }).catch(warn);
 }
 
 // tasks.json existed but could not be read at startup (e.g. a sync client was mid-write). Main refuses to
@@ -412,6 +418,7 @@ function normStreak(s) {
   s.completedDates    = Array.isArray(s.completedDates) ? s.completedDates.filter(isDate) : [];
   s.frozenDates       = Array.isArray(s.frozenDates) ? s.frozenDates.filter(isDate) : [];
   s.freezes           = Math.max(0, Math.min(3, num(s.freezes)));
+  s.pauses            = StreakRules.cleanPauses(s.pauses);
   const done = {};
   for (const [k, v] of Object.entries(s.doneByDate && typeof s.doneByDate === 'object' ? s.doneByDate : {})) {
     if (isDate(k) && num(v) > 0) done[k] = num(v);
@@ -439,7 +446,8 @@ function renderStreak() {
   const tier   = getTier(now.count, active);
   uiDay = todayStr();
 
-  label.textContent = `${now.count} day streak`;
+  label.textContent = `${now.count} day streak${now.paused ? ' (paused)' : ''}`;
+  $('flame-icon').classList.toggle('paused', !!now.paused);
 
   applyFlameColors(svg, tier, active, {
     ogTop:'og-top', ogBot:'og-bottom',
@@ -613,6 +621,7 @@ function currentTier() { const n = streakNow(); return getTier(n.count, n.alive)
 function streakMessage(now, doneToday) {
   if (now.broken) return 'Your streak ended. Complete a task today to start a new one.';
   if (!now.alive) return 'Complete a task today to start your streak.';
+  if (now.paused) return 'Your streak is paused. No day counts as missed until you resume.';
   if (doneToday) return "You're on a roll! Today was added to your streak.";
   if (now.used > 0) return `${now.used} streak freeze${now.used !== 1 ? 's' : ''} used while you were away. Complete a task today to keep your streak going!`;
   if (now.graceUsed) {
@@ -651,6 +660,7 @@ function openStreakModal() {
   $('modal-count').textContent = now.count;
   msgEl.textContent = streakMessage(now, streak.completedDates.includes(todayStr()));
   renderFreezeInfo(now);
+  renderPauseUI();
 
   calOffset = 0;
   renderCalendar();
@@ -684,10 +694,39 @@ function renderFreezeInfo(now = streakNow()) {
   const main = document.createElement('div'); main.className = 'fz-text'; main.textContent = info.main;
   const sub  = document.createElement('div'); sub.className  = 'fz-sub';  sub.textContent  = info.sub;
   box.append(row, main, sub);
-  box.title = 'The first missed day is a free grace day. Each further missed day in a row uses a freeze. You earn one every 7 days, up to 3.';
+  box.title = 'The first missed day is a free grace day. Each further missed day in a row uses a freeze. You earn one every ' + StreakRules.FREEZE_EVERY + ' days, up to ' + MAX_FREEZES + '.';
 }
 
 function closeStreakModal() { $('streak-modal').classList.add('hidden'); }
+
+// Pause the streak (going away, ill): no day counts as missed while it is on
+function renderPauseUI() {
+  const today = todayStr();
+  const info = StreakRules.pauseInfo(streak, today);
+  const now = streakNow();
+  const box = $('modal-pause');
+  box.classList.toggle('hidden', !info && !(now.alive && !now.paused));
+  $('streak-pause-btn').textContent = info ? 'Resume streak' : 'Pause streak';
+  $('streak-pause-btn').classList.toggle('on', !!info);
+  $('streak-pause-note').textContent = info
+    ? `Paused since ${formatDate(info.from)}. It ends when you resume, finish a task, or on ${formatDate(info.endsOn)}.`
+    : 'Going away or unwell? Pause it and no day counts as missed.';
+}
+function toggleStreakPause() {
+  const today = todayStr();
+  if (StreakRules.pauseInfo(streak, today)) {
+    StreakRules.endPause(streak, today);
+    showToast('Welcome back. Your streak counts again from today.', null, null, 5000);
+  } else if (StreakRules.startPause(streak, today)) {
+    showToast(`Streak paused. No day counts as missed for up to ${StreakRules.MAX_PAUSE_DAYS} days.`, null, null, 6000);
+  } else return;
+  saveStreakState();
+  renderStreak();
+  renderPauseUI();
+  renderFreezeInfo();
+  $('modal-msg').textContent = streakMessage(streakNow(), streak.completedDates.includes(today));
+}
+$('streak-pause-btn').addEventListener('click', toggleStreakPause);
 
 const DAY_FULL = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
@@ -909,6 +948,7 @@ function renderMiniBtn() {
 function toggleMini() {
   closeStreakModal();
   closeHelp();
+  closeAlarms();
   closeTagPop();
   if (settingsOpen()) showMain();
   miniMode = !miniMode;
@@ -930,6 +970,7 @@ function toggleSound() {
 // ══════════════════════════════════════════════════════════════════
 //  TASKS
 // ══════════════════════════════════════════════════════════════════
+const ICON_BELL = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>';
 const ICON_ARCHIVE = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="20" height="5" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8"/><path d="M10 12h4"/></svg>';
 const ICON_RESTORE = '<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 14 4 9 9 4"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>';
 const ICON_CHECK   = '<svg class="check-icon" viewBox="0 0 12 10" fill="none" stroke="#fff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="1.5,5.5 4.5,8.5 10.5,1.5"/></svg>';
@@ -1377,7 +1418,8 @@ function buildTaskRow(task, canDrag, canReorder) {
   const actions = archiveView
     ? `<button type="button" class="task-act" data-act="restore" title="Restore">${ICON_RESTORE}</button>
        <button type="button" class="task-act danger" data-act="delete" title="Delete permanently">&#10005;</button>`
-    : `<button type="button" class="task-act pin${task.pinned ? ' on' : ''}" data-act="pin" title="${task.pinned ? 'Unpin' : 'Pin to top'}">${ICON_PIN}</button>
+    : `<button type="button" class="task-act alarm${taskHasAlarm(task) ? ' on' : ''}" data-act="alarm" title="${taskHasAlarm(task) ? 'Edit this task\'s alarm' : 'Set an alarm'}">${ICON_BELL}</button>
+       <button type="button" class="task-act pin${task.pinned ? ' on' : ''}" data-act="pin" title="${task.pinned ? 'Unpin' : 'Pin to top'}">${ICON_PIN}</button>
        <button type="button" class="task-act exp${isOpen ? ' on' : ''}" data-act="expand" title="Details">${ICON_CHEV}</button>
        <button type="button" class="task-act" data-act="archive" title="Archive">${ICON_ARCHIVE}</button>`;
 
@@ -1430,6 +1472,7 @@ function buildTaskRow(task, canDrag, canReorder) {
       else if (act === 'restore') restoreTask(task);
       else if (act === 'delete') deleteForever(task);
       else if (act === 'pin') togglePin(task);
+      else if (act === 'alarm') openAlarmForTask(task);
       else if (act === 'expand') toggleExpand(task.id);
     });
   });
@@ -2043,6 +2086,13 @@ function loadSettingsUI() {
   $('set-review-time').value     = settings.reviewTime ?? '18:00';
   toggleReviewTimeRow();
   $('set-reminder-time').value   = settings.reminderTime   ?? '09:00';
+  $('set-nudge').checked         = settings.streakNudge !== false;
+  $('set-nudge-time').value      = settings.nudgeTime ?? '20:00';
+  toggleNudgeTimeRow();
+  $('set-alarm-sound').value     = settings.alarmSound ?? 'beep';
+  const vol = Math.round(Math.min(1, Math.max(0.1, Number(settings.alarmVolume ?? 0.7))) * 100);
+  $('set-alarm-volume').value    = vol;
+  $('alarm-volume-val').textContent = `${vol}%`;
   $('set-theme-color').value     = settings.themeColor === 'yellow' ? 'default' : (settings.themeColor ?? 'default');
   $('set-custom-color').value    = settings.customColor    ?? '#c97b2a';
   $('custom-color-hex').textContent = $('set-custom-color').value;
@@ -2050,9 +2100,6 @@ function loadSettingsUI() {
   $('set-global-quick').checked  = settings.globalQuickAdd !== false;
   toggleCustomColorRow();
   $('set-ui-style').value        = settings.uiStyle        ?? 'default';
-  const pct = Math.round((settings.windowOpacity ?? 1) * 100);
-  $('set-opacity').value = pct;
-  $('opacity-val').textContent = `${pct}%`;
   toggleReminderTimeRow();
 }
 
@@ -2068,12 +2115,15 @@ async function saveSettings() {
   settings.weeklyReview    = $('set-weekly-review').checked;
   settings.reviewTime      = $('set-review-time').value || '18:00';
   settings.reminderTime    = $('set-reminder-time').value;
+  settings.streakNudge     = $('set-nudge').checked;
+  settings.nudgeTime       = $('set-nudge-time').value || '20:00';
+  settings.alarmSound      = $('set-alarm-sound').value;
+  settings.alarmVolume     = Number($('set-alarm-volume').value) / 100;
   settings.themeColor      = $('set-theme-color').value;
   settings.customColor     = $('set-custom-color').value;
   settings.uiStyle         = $('set-ui-style').value;
   settings.compactMode     = $('set-compact').checked;
   settings.globalQuickAdd  = $('set-global-quick').checked;
-  settings.windowOpacity   = Number($('set-opacity').value) / 100;
   const r = await window.api.saveSettings(settings);
   applyAppearance();
   showMain();
@@ -2104,6 +2154,10 @@ function previewAppearance() {
 
 function toggleReviewTimeRow() {
   $('review-time-row').style.display = $('set-weekly-review').checked ? 'flex' : 'none';
+}
+
+function toggleNudgeTimeRow() {
+  $('nudge-time-row').style.display = $('set-nudge').checked ? 'flex' : 'none';
 }
 
 function toggleReminderTimeRow() {
@@ -2218,12 +2272,28 @@ function refreshStreakDay() {
 }
 
 function runTick() {
+  checkAlarms();
   refreshStreakDay();
   checkClockDrift();
   applyRecurrence();
   checkOverdueNotifications();
   checkDailyReminder();
+  checkStreakNudge();
   checkWeeklyReview();
+}
+
+// Evening nudge: a streak is running, nothing is done today yet and the set time has passed. Once a day.
+let lastNudgeDay = null;
+function checkStreakNudge() {
+  if (settings.streakNudge === false) return;
+  if (nowHM() < (settings.nudgeTime || '20:00')) return;
+  const today = todayStr();
+  const now = streakNow();
+  if (!now.alive || !now.count || now.paused || streak.lastCompletedDate === today) return;
+  if (lastNudgeDay === today) return;
+  lastNudgeDay = today;
+  try { if (localStorage.getItem('ct-nudge') === today) return; localStorage.setItem('ct-nudge', today); } catch (e) {}   // not again after a restart
+  window.api.sendNotification({ title: 'Keep your streak going', body: `Finish one task today to keep your ${now.count}-day streak alive.` });
 }
 
 function startMinuteTicker() {
@@ -2245,6 +2315,530 @@ function checkDailyReminder() {
       : 'All tasks done! Great work today.'
   });
 }
+
+
+// ── Alarms ────────────────────────────────────────────────────────
+// Scheduling lives in alarm-rules.js (tested without the UI). This is the screens, the ringing and the sound.
+let alarmEditId = null;                 // alarm being edited (null = a new one)
+let alarmRepeat = 'once';               // repeat choice in the editor
+let alarmFreshId = null;                // alarm just added by a quick timer (highlighted once)
+const alarmDaysPicked = new Set();      // weekdays ticked in the editor (0 = Sunday)
+const alarmQueue = [];                  // alarms waiting while another one is on screen
+let alarmRinging = null;                // { alarm, missed } currently on screen
+let alarmSoundTimer = null, alarmSoundStop = null;
+
+const hmOf = d => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`;
+const dayStartMs = d => new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+
+// "today at 9:00 AM", "tomorrow at ...", "Friday at ...", or a short date
+function alarmWhen(date, now = new Date()) {
+  const diff = Math.round((dayStartMs(date) - dayStartMs(now)) / 86400000);
+  const t = formatTime(hmOf(date));
+  if (diff === 0) return `today at ${t}`;
+  if (diff === 1) return `tomorrow at ${t}`;
+  if (diff > 1 && diff < 7) return `${DAY_FULL[date.getDay()]} at ${t}`;
+  return `${date.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' })} at ${t}`;
+}
+// "in 25 min", "in 2 h 15 min", "in 3 days"
+function alarmIn(date, now = new Date()) {
+  const mins = Math.max(0, Math.round((date.getTime() - now.getTime()) / 60000));
+  if (mins < 1) return 'in under a minute';
+  if (mins < 60) return `in ${mins} min`;
+  if (mins < 1440) { const h = Math.floor(mins / 60), m = mins % 60; return m ? `in ${h} h ${m} min` : `in ${h} h`; }
+  const d = Math.round(mins / 1440);
+  return `in ${d} day${d !== 1 ? 's' : ''}`;
+}
+function alarmRepeatLabel(a, now = new Date()) {
+  if (a.repeat !== 'once') return AlarmRules.repeatText(a);
+  const [y, m, d] = (a.date || '').split('-').map(Number);
+  if (!y) return 'Once';
+  const diff = Math.round((new Date(y, m - 1, d).getTime() - dayStartMs(now)) / 86400000);
+  if (diff === 0) return 'Today';
+  if (diff === 1) return 'Tomorrow';
+  return new Date(y, m - 1, d).toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+}
+function alarmTitle(a) {
+  const t = a.taskId ? tasks.find(x => x.id === a.taskId) : null;
+  return a.label || (t ? shortText(t.text, 60) : 'Alarm');
+}
+
+// The bell shows a dot while at least one alarm is on
+function updateAlarmBtn() {
+  const now = new Date();
+  const n = alarms.filter(a => a.enabled && AlarmRules.nextRing(a, now)).length;
+  const b = $('alarm-btn');
+  b.classList.toggle('has-alarms', n > 0);
+  b.title = n ? `Alarms (${n} on)` : 'Alarms';
+}
+
+function checkAlarms() {
+  const now = new Date();
+  let changed = false;
+  for (const a of alarms) {
+    const act = AlarmRules.check(a, now);
+    if (act === 'none') continue;
+    changed = true;
+    a.snoozeUntil = null;
+    if (act === 'expire') { a.enabled = false; continue; }
+    a.lastFired = AlarmRules.firedKey(a, now);
+    if (a.repeat === 'once') a.enabled = false;
+    if (act === 'skip') continue;
+    const t = a.taskId ? tasks.find(x => x.id === a.taskId) : null;
+    if (a.taskId && (!t || t.done || t.archived)) continue;       // the linked task is finished: stay quiet
+    queueAlarmRing(a, act === 'missed');
+  }
+  if (changed) persist();
+  updateAlarmBtn();
+  if (!$('alarms-modal').classList.contains('hidden') && !$('alarm-list-view').classList.contains('hidden')) renderAlarmList();   // keeps "in 25 min" fresh
+}
+
+// ── Ringing ──
+function queueAlarmRing(a, missed) {
+  if ((alarmRinging && alarmRinging.alarm.id === a.id) || alarmQueue.some(q => q.alarm.id === a.id)) return;
+  if (alarmRinging) { alarmQueue.push({ alarm: a, missed }); renderRingMore(); return; }
+  showAlarmRing({ alarm: a, missed });
+}
+
+function renderRingMore() {
+  const el = $('alarm-ring-more');
+  el.textContent = alarmQueue.length ? `${alarmQueue.length} more alarm${alarmQueue.length !== 1 ? 's' : ''} waiting` : '';
+  el.classList.toggle('hidden', !alarmQueue.length);
+}
+
+function showAlarmRing(item) {
+  alarmRinging = item;
+  const a = item.alarm;
+  const t = a.taskId ? tasks.find(x => x.id === a.taskId) : null;
+  $('alarm-ring-time').textContent = formatTime(a.time);
+  $('alarm-ring-title').textContent = alarmTitle(a);
+  const notes = [];
+  if (item.missed) notes.push('You missed this one while the app was closed.');
+  if (t && a.label) notes.push(`Task: ${shortText(t.text, 80)}`);
+  $('alarm-ring-note').textContent = notes.join(' ');
+  $('alarm-ring-note').classList.toggle('hidden', !notes.length);
+  $('alarm-task-done').classList.toggle('hidden', !t);
+  renderRingMore();
+  $('alarm-ring-modal').classList.remove('hidden');
+  $('alarm-dismiss').focus();
+  window.api.alarmRing();                                           // bring the window forward, even from the tray
+  if (!document.hasFocus()) window.api.sendNotification({ title: item.missed ? 'Missed alarm' : 'Alarm', body: `${alarmTitle(a)} (${formatTime(a.time)})` });
+  if (a.sound !== false) startAlarmSound();
+}
+
+function nextAlarmRing() {
+  const next = alarmQueue.shift();
+  if (next) showAlarmRing(next);
+  else { alarmRinging = null; $('alarm-ring-modal').classList.add('hidden'); }
+}
+
+function dismissAlarmRing() {
+  if (!alarmRinging) return;
+  stopAlarmSound();
+  nextAlarmRing();
+}
+
+function snoozeAlarmRing(mins) {
+  if (!alarmRinging) return;
+  const a = alarms.find(x => x.id === alarmRinging.alarm.id);
+  if (a) {
+    a.enabled = true;
+    a.snoozeUntil = Math.ceil((Date.now() + mins * 60000) / 60000) * 60000;     // lands on a minute, when the ticker looks
+    persist();
+    updateAlarmBtn();
+    if (!$('alarms-modal').classList.contains('hidden')) renderAlarmList();
+  }
+  dismissAlarmRing();
+}
+
+function completeRingTask() {
+  if (!alarmRinging) return;
+  const t = alarmRinging.alarm.taskId ? tasks.find(x => x.id === alarmRinging.alarm.taskId) : null;
+  if (t && !t.done) toggleTask(t);
+  dismissAlarmRing();
+}
+
+// Five alarm sounds, all made with the Web Audio API (no files). One "cycle" is played again every few seconds.
+const ALARM_CYCLE_MS = { beep: 2000, chime: 2400, bell: 3200, digital: 1600, soft: 2800 };
+function playAlarmCycle(kind, volume) {
+  try {
+    const ctx = getAudioCtx();
+    const t0 = ctx.currentTime + 0.02;
+    const master = ctx.createGain();
+    master.gain.value = 0.5 * Math.min(1, Math.max(0.1, Number(volume) || 0.7));
+    master.connect(ctx.destination);
+    const tone = (at, freq, dur, type = 'sine', peak = 1, parts = [[1, 1]]) => {
+      for (const [mult, gain] of parts) {
+        const osc = ctx.createOscillator(), g = ctx.createGain();
+        osc.type = type;
+        osc.frequency.value = freq * mult;
+        g.gain.setValueAtTime(0.0001, t0 + at);
+        g.gain.exponentialRampToValueAtTime(Math.max(0.0002, peak * gain), t0 + at + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.0001, t0 + at + dur);
+        osc.connect(g); g.connect(master);
+        osc.start(t0 + at); osc.stop(t0 + at + dur + 0.05);
+      }
+    };
+    const bell = [[1, 1], [2.76, 0.45], [5.4, 0.25]];
+    switch (kind) {
+      case 'chime':   [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => tone(i * 0.2, f, 0.8, 'triangle', 0.9)); break;
+      case 'bell':    tone(0, 660, 1.7, 'sine', 0.9, bell); tone(1.1, 660, 1.5, 'sine', 0.7, bell); break;
+      case 'digital': for (let i = 0; i < 4; i++) tone(i * 0.15, 1320, 0.09, 'square', 0.3); break;
+      case 'soft':    tone(0, 523.25, 1.0, 'sine', 0.8); tone(0.5, 659.25, 1.2, 'sine', 0.8); break;
+      default:        [0, 0.22, 0.44].forEach(o => tone(o, 988, 0.18, 'sine', 1));
+    }
+  } catch (e) {}
+}
+function currentAlarmSound() { return Object.prototype.hasOwnProperty.call(ALARM_CYCLE_MS, settings.alarmSound) ? settings.alarmSound : 'beep'; }
+function previewAlarmSound() {                       // the Settings choice, before it is saved
+  const kind = $('set-alarm-sound').value;
+  playAlarmCycle(kind, Number($('set-alarm-volume').value) / 100);
+}
+function startAlarmSound() {
+  stopAlarmSound();
+  const kind = currentAlarmSound(), vol = settings.alarmVolume ?? 0.7;
+  playAlarmCycle(kind, vol);
+  alarmSoundTimer = setInterval(() => playAlarmCycle(kind, vol), ALARM_CYCLE_MS[kind]);
+  alarmSoundStop = setTimeout(stopAlarmSound, 60000);              // never ring forever
+}
+function stopAlarmSound() {
+  clearInterval(alarmSoundTimer); clearTimeout(alarmSoundStop);
+  alarmSoundTimer = alarmSoundStop = null;
+}
+
+// ── From a task: the bell on its row ──
+function taskHasAlarm(task) {
+  const now = new Date();
+  return alarms.some(a => a.taskId === task.id && a.enabled && AlarmRules.nextRing(a, now));
+}
+// A task with an alarm opens it for editing; otherwise a new alarm is started for that task (at its due date and time, if it has them)
+function openAlarmForTask(task) {
+  closeHelp();
+  const now = new Date();
+  const linked = alarms.filter(a => a.taskId === task.id && a.enabled)
+    .map(a => ({ a, next: AlarmRules.nextRing(a, now) })).filter(x => x.next).sort((x, y) => x.next - y.next);
+  $('alarms-modal').classList.remove('hidden');
+  if (linked.length) showAlarmEditor(linked[0].a);
+  else showAlarmEditor(null, { taskId: task.id, due: task.due, dueTime: task.dueTime });
+}
+
+// ── Alarm list ──
+function openAlarms() {
+  closeHelp();
+  $('alarms-modal').classList.remove('hidden');
+  showAlarmListView();
+}
+function closeAlarms() { $('alarms-modal').classList.add('hidden'); alarmEditId = null; }
+function backOrCloseAlarms() {                      // Esc: the editor goes back to the list first
+  if (!$('alarm-editor-view').classList.contains('hidden')) showAlarmListView();
+  else closeAlarms();
+}
+function showAlarmListView() {
+  alarmEditId = null;
+  $('alarm-editor-view').classList.add('hidden');
+  $('alarm-list-view').classList.remove('hidden');
+  renderAlarmList();
+  $('alarms-card').scrollTop = 0;
+}
+
+function renderAlarmList() {
+  const list = $('alarm-list');
+  list.textContent = '';
+  const now = new Date();
+  const rows = alarms.map(a => ({ a, next: a.enabled ? AlarmRules.nextRing(a, now) : null }));
+  const live = rows.filter(r => r.next).sort((x, y) => x.next - y.next);
+  const off  = rows.filter(r => !r.next).sort((x, y) => (x.a.time < y.a.time ? -1 : x.a.time > y.a.time ? 1 : 0));
+  $('alarm-empty').classList.toggle('hidden', rows.length > 0);
+
+  const addRow = ({ a, next }) => {
+    const finished = a.repeat === 'once' && !AlarmRules.nextRing(a, now);
+    const t = a.taskId ? tasks.find(x => x.id === a.taskId) : null;
+    const row = document.createElement('div');
+    row.className = 'alarm-item' + (next ? '' : ' off') + (a.id === alarmFreshId ? ' fresh' : '');
+    row.dataset.id = a.id;
+    row.tabIndex = 0;
+    row.setAttribute('role', 'button');
+    row.setAttribute('aria-label', `Edit alarm: ${formatTime(a.time)}, ${alarmTitle(a)}`);
+
+    const time = document.createElement('div');
+    time.className = 'alarm-time';
+    time.textContent = formatTime(a.time);
+
+    const main = document.createElement('div');
+    main.className = 'alarm-main';
+    const name = document.createElement('div');
+    name.className = 'alarm-name';
+    name.textContent = alarmTitle(a);
+    const meta = document.createElement('div');
+    meta.className = 'alarm-meta';
+    const chip = document.createElement('span');
+    chip.className = 'alarm-tag';
+    chip.textContent = alarmRepeatLabel(a, now);
+    const status = document.createElement('span');
+    status.textContent = finished ? 'Finished' : !a.enabled ? 'Off' : a.snoozeUntil ? `Snoozed, ${alarmIn(next, now)}` : alarmIn(next, now);
+    meta.append(chip, status);
+    if (t) { const lk = document.createElement('span'); lk.className = 'alarm-tag link'; lk.textContent = 'Task'; lk.title = t.text; meta.appendChild(lk); }
+    main.append(name, meta);
+
+    const tg = document.createElement('label');
+    tg.className = 'toggle';
+    tg.title = finished ? 'Open the alarm to set a new date' : (a.enabled ? 'Turn off' : 'Turn on');
+    const cb = document.createElement('input');
+    cb.type = 'checkbox'; cb.checked = !!next; cb.disabled = finished; cb.dataset.act = 'toggle';
+    cb.setAttribute('aria-label', `Alarm ${formatTime(a.time)} on or off`);
+    const sl = document.createElement('span');
+    sl.className = 'slider';
+    tg.append(cb, sl);
+
+    row.append(time, main, tg);
+    list.appendChild(row);
+  };
+  live.forEach(addRow);
+  if (off.length) {
+    if (live.length) { const sep = document.createElement('div'); sep.className = 'alarm-sep'; sep.textContent = 'Off'; list.appendChild(sep); }
+    off.forEach(addRow);
+  }
+  alarmFreshId = null;
+  updateAlarmBtn();
+}
+
+// Quick timer: a one-time alarm N minutes from now (rounded up to the next minute so it never rings early)
+function addQuickAlarm(mins) {
+  if (alarms.length >= AlarmRules.MAX_ALARMS) { showToast(`You can keep up to ${AlarmRules.MAX_ALARMS} alarms.`); return; }
+  const when = new Date(Math.ceil((Date.now() + mins * 60000) / 60000) * 60000);
+  const n = AlarmRules.normalize({ id: uid(), label: mins === 60 ? '1 hour timer' : `${mins} min timer`, time: hmOf(when), repeat: 'once', date: AlarmRules.ymd(when), sound: true });
+  if (!n) return;
+  alarms.push(n);
+  alarmFreshId = n.id;
+  persist();
+  renderAlarmList();
+  $('alarms-card').scrollTop = 0;
+}
+
+// ── Alarm editor ──
+const ALARM_DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
+function buildAlarmDays() {
+  const box = $('alarm-days');
+  box.textContent = '';
+  for (const d of ALARM_DAY_ORDER) {
+    const b = document.createElement('button');
+    b.type = 'button'; b.className = 'alarm-day'; b.dataset.day = String(d);
+    b.textContent = DAY_FULL[d].slice(0, 1);
+    b.title = DAY_FULL[d]; b.setAttribute('aria-label', DAY_FULL[d]); b.setAttribute('aria-pressed', 'false');
+    box.appendChild(b);
+  }
+}
+function syncAlarmDays() {
+  document.querySelectorAll('#alarm-days .alarm-day').forEach(b => {
+    const on = alarmDaysPicked.has(Number(b.dataset.day));
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-pressed', String(on));
+  });
+}
+function setAlarmRepeat(r) {
+  alarmRepeat = r;
+  document.querySelectorAll('#alarm-repeat button').forEach(b => {
+    const on = b.dataset.repeat === r;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-checked', String(on));
+  });
+  $('alarm-date-field').classList.toggle('hidden', r !== 'once');
+  $('alarm-days-field').classList.toggle('hidden', r !== 'days');
+  updateAlarmPreview();
+}
+function fillAlarmTasks(selected) {
+  const sel = $('alarm-task');
+  sel.textContent = '';
+  const none = document.createElement('option');
+  none.value = ''; none.textContent = 'No task';
+  sel.appendChild(none);
+  const open = tasks.filter(t => !t.done && !t.archived);
+  const keep = selected ? tasks.find(t => t.id === selected && !open.includes(t)) : null;
+  for (const t of [...(keep ? [keep] : []), ...open].slice(0, 300)) {
+    const o = document.createElement('option');
+    o.value = t.id; o.textContent = shortText(t.text, 40);
+    sel.appendChild(o);
+  }
+  sel.value = selected && [...sel.options].some(o => o.value === selected) ? selected : '';
+}
+
+// The alarm the editor describes right now (null if something is missing) and a plain-words preview of it
+function alarmDraft() {
+  return AlarmRules.normalize({
+    id: alarmEditId || 'draft', label: $('alarm-label').value, time: $('alarm-time').value, repeat: alarmRepeat,
+    date: alarmRepeat === 'once' ? $('alarm-date').value : null, days: [...alarmDaysPicked],
+    taskId: $('alarm-task').value || null, sound: $('alarm-sound').checked, enabled: true
+  });
+}
+function alarmDraftProblem() {
+  if (!$('alarm-time').value) return 'Pick a time.';
+  if (alarmRepeat === 'once' && !$('alarm-date').value) return 'Pick a date.';
+  if (alarmRepeat === 'days' && !alarmDaysPicked.size) return 'Pick at least one day.';
+  const d = alarmDraft();
+  if (!d) return 'Check the time and date.';
+  if (alarmRepeat === 'once') {
+    const [y, m, day] = d.date.split('-').map(Number), [hh, mm] = d.time.split(':').map(Number);
+    if (new Date(y, m - 1, day, hh, mm).getTime() <= Date.now()) return 'That time has already passed.';
+  }
+  return null;
+}
+function updateAlarmPreview() {
+  const el = $('alarm-preview');
+  const problem = alarmDraftProblem();
+  el.classList.toggle('bad', !!problem);
+  if (problem) { el.textContent = problem; return; }
+  const now = new Date();
+  const next = AlarmRules.nextRing(AlarmRules.stampNew(alarmDraft(), now), now);
+  el.textContent = next ? `Rings ${alarmWhen(next, now)} (${alarmIn(next, now)})` : 'Check the time and date.';
+}
+
+function showAlarmEditor(a, preset) {
+  alarmEditId = a ? a.id : null;
+  $('alarm-form-title').textContent = a ? 'Edit alarm' : 'New alarm';
+  const soon = new Date(Date.now() + 3600000);              // a new alarm starts at the next full hour
+  $('alarm-time').value = a ? a.time : (preset && /^\d{2}:\d{2}$/.test(preset.dueTime || '') ? preset.dueTime : `${pad2(soon.getHours())}:00`);
+  $('alarm-date').value = a && a.date ? a.date : (preset && preset.due && preset.due >= todayStr() ? preset.due : AlarmRules.ymd(soon));
+  $('alarm-label').value = a ? a.label : '';
+  $('alarm-sound').checked = a ? a.sound !== false : true;
+  alarmDaysPicked.clear();
+  if (a) (a.days || []).forEach(d => alarmDaysPicked.add(d));
+  syncAlarmDays();
+  fillAlarmTasks(a ? a.taskId : (preset ? preset.taskId : null));
+  $('alarm-delete').classList.toggle('hidden', !a);
+  $('alarm-list-view').classList.add('hidden');
+  $('alarm-editor-view').classList.remove('hidden');
+  setAlarmRepeat(a ? a.repeat : 'once');
+  $('alarms-card').scrollTop = 0;
+  $('alarm-time').focus();
+}
+
+function saveAlarmForm() {
+  const problem = alarmDraftProblem();
+  if (problem) { updateAlarmPreview(); return; }
+  if (alarmEditId === null && alarms.length >= AlarmRules.MAX_ALARMS) {
+    const el = $('alarm-preview'); el.textContent = `You can keep up to ${AlarmRules.MAX_ALARMS} alarms.`; el.classList.add('bad'); return;
+  }
+  const n = alarmDraft();
+  if (!n) { updateAlarmPreview(); return; }
+  n.id = alarmEditId || uid();
+  AlarmRules.stampNew(n, new Date());
+  const i = alarms.findIndex(a => a.id === n.id);
+  if (i >= 0) alarms[i] = n; else alarms.push(n);
+  alarmFreshId = n.id;
+  persist();
+  showAlarmListView();
+  renderTasks();
+}
+
+function deleteAlarmFromForm() {
+  const a = alarms.find(x => x.id === alarmEditId);
+  if (!a) return;
+  const copy = { ...a, days: [...(a.days || [])] };
+  alarms = alarms.filter(x => x.id !== a.id);
+  persist();
+  showAlarmListView();
+  renderTasks();
+  showToast('Alarm deleted', 'Undo', () => {
+    if (!alarms.some(x => x.id === copy.id)) { alarms.push(copy); persist(); updateAlarmBtn(); if (!$('alarms-modal').classList.contains('hidden') && !$('alarm-list-view').classList.contains('hidden')) renderAlarmList(); }
+  }, 6000);
+}
+
+$('alarm-btn').addEventListener('click', openAlarms);
+$('alarms-close').addEventListener('click', closeAlarms);
+$('alarms-modal').addEventListener('click', e => { if (e.target === $('alarms-modal')) closeAlarms(); });
+$('alarm-new').addEventListener('click', () => showAlarmEditor(null));
+$('alarm-quick').addEventListener('click', e => { const b = e.target.closest('[data-mins]'); if (b) addQuickAlarm(Number(b.dataset.mins)); });
+$('alarm-back').addEventListener('click', showAlarmListView);
+$('alarm-cancel').addEventListener('click', showAlarmListView);
+$('alarm-save').addEventListener('click', saveAlarmForm);
+$('alarm-delete').addEventListener('click', deleteAlarmFromForm);
+$('alarm-repeat').addEventListener('click', e => { const b = e.target.closest('[data-repeat]'); if (b) setAlarmRepeat(b.dataset.repeat); });
+['alarm-time', 'alarm-date', 'alarm-task', 'alarm-sound'].forEach(id => $(id).addEventListener('input', updateAlarmPreview));
+$('alarm-today').addEventListener('click', () => { $('alarm-date').value = todayStr(); updateAlarmPreview(); });
+$('alarm-tomorrow').addEventListener('click', () => { $('alarm-date').value = AlarmRules.ymd(new Date(Date.now() + 86400000)); updateAlarmPreview(); });
+$('alarm-days').addEventListener('click', e => {
+  const b = e.target.closest('.alarm-day');
+  if (!b) return;
+  const d = Number(b.dataset.day);
+  if (alarmDaysPicked.has(d)) alarmDaysPicked.delete(d); else alarmDaysPicked.add(d);
+  syncAlarmDays();
+  updateAlarmPreview();
+});
+$('alarm-editor-view').addEventListener('keydown', e => {        // Enter saves from a text or time box
+  if (e.key === 'Enter' && e.target.tagName === 'INPUT' && ['text', 'time', 'date'].includes(e.target.type)) { e.preventDefault(); saveAlarmForm(); }
+});
+const openAlarmRow = row => { const a = row && alarms.find(x => x.id === row.dataset.id); if (a) showAlarmEditor(a); };
+$('alarm-list').addEventListener('click', e => {
+  if (e.target.closest('.toggle')) return;                         // the switch handles itself
+  openAlarmRow(e.target.closest('.alarm-item'));
+});
+$('alarm-list').addEventListener('keydown', e => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target.classList.contains('alarm-item')) { e.preventDefault(); openAlarmRow(e.target); }
+});
+$('alarm-list').addEventListener('change', e => {
+  const cb = e.target.closest('input[data-act="toggle"]');
+  const row = e.target.closest('.alarm-item');
+  if (!cb || !row) return;
+  const a = alarms.find(x => x.id === row.dataset.id);
+  if (!a) return;
+  a.enabled = cb.checked;
+  a.snoozeUntil = null;
+  if (cb.checked) AlarmRules.stampNew(a, new Date());               // turning a repeating alarm on after its time does not ring it as missed
+  persist();
+  renderAlarmList();
+  renderTasks();
+});
+$('alarm-snooze-5').addEventListener('click', () => snoozeAlarmRing(5));
+$('alarm-snooze-10').addEventListener('click', () => snoozeAlarmRing(10));
+$('alarm-snooze-30').addEventListener('click', () => snoozeAlarmRing(30));
+$('alarm-dismiss').addEventListener('click', dismissAlarmRing);
+$('alarm-task-done').addEventListener('click', completeRingTask);
+buildAlarmDays();
+
+// ── Report: a bug or a feature request, opened as a pre-filled GitHub issue ──
+let reportType = 'bug';
+function setReportType(t) {
+  reportType = t === 'feature' ? 'feature' : 'bug';
+  document.querySelectorAll('#report-type button').forEach(b => {
+    const on = b.dataset.type === reportType;
+    b.classList.toggle('on', on);
+    b.setAttribute('aria-checked', String(on));
+  });
+  $('report-details-label').textContent = reportType === 'bug' ? 'What happened?' : 'What would you like to see?';
+  $('report-extra-label').textContent   = reportType === 'bug' ? 'Steps to reproduce (optional)' : 'Why would it help? (optional)';
+  $('report-title-input').placeholder   = reportType === 'bug' ? 'A short summary of the problem' : 'A short name for the idea';
+}
+function openReport() {
+  closeHelp();
+  $('report-title-input').value = $('report-details').value = $('report-extra').value = '';
+  $('report-info').checked = true;
+  $('report-error').classList.add('hidden');
+  setReportType('bug');
+  $('report-modal').classList.remove('hidden');
+  $('report-title-input').focus();
+}
+function closeReport() { $('report-modal').classList.add('hidden'); }
+async function sendReport() {
+  const title = $('report-title-input').value.trim();
+  const details = $('report-details').value.trim();
+  const err = $('report-error');
+  if (title.length < 4) { err.textContent = 'Add a short title (at least 4 characters).'; err.classList.remove('hidden'); $('report-title-input').focus(); return; }
+  if (details.length < 5) { err.textContent = reportType === 'bug' ? 'Say what happened.' : 'Say what you would like to see.'; err.classList.remove('hidden'); $('report-details').focus(); return; }
+  err.classList.add('hidden');
+  try {
+    await window.api.reportIssue({ type: reportType, title, details, extra: $('report-extra').value.trim(), includeInfo: $('report-info').checked });
+    closeReport();
+    showToast('Opening GitHub in your browser. Post the issue there.', null, null, 6000);
+  } catch (e) {
+    err.textContent = 'Could not open the browser. Try again.';
+    err.classList.remove('hidden');
+  }
+}
+$('report-open-btn').addEventListener('click', openReport);
+$('report-close').addEventListener('click', closeReport);
+$('report-cancel').addEventListener('click', closeReport);
+$('report-send').addEventListener('click', sendReport);
+$('report-modal').addEventListener('click', e => { if (e.target === $('report-modal')) closeReport(); });
+$('report-type').addEventListener('click', e => { const b = e.target.closest('[data-type]'); if (b) setReportType(b.dataset.type); });
 
 // ── Panel switching ───────────────────────────────────────────────
 function showSettings() {
@@ -2308,7 +2902,6 @@ $('search-clear').addEventListener('click', () => {
 
 $('settings-btn').addEventListener('click', showSettings);
 $('back-btn').addEventListener('click', () => {
-  window.api.setOpacity(settings.windowOpacity ?? 1);   // drop unsaved previews
   applyAppearance();
   loadSettingsUI();
   showMain();
@@ -2324,13 +2917,13 @@ $('upd-check').addEventListener('click', () => window.api.checkForUpdate());
 $('upd-close').addEventListener('click', closeUpdModal);
 $('update-modal').addEventListener('click', e => { if (e.target === $('update-modal')) closeUpdModal(); });
 $('set-reminder').addEventListener('change', toggleReminderTimeRow);
+$('set-nudge').addEventListener('change', toggleNudgeTimeRow);
+$('set-alarm-volume').addEventListener('input', e => { $('alarm-volume-val').textContent = `${e.target.value}%`; });
+$('set-alarm-sound').addEventListener('change', previewAlarmSound);
+$('alarm-sound-test').addEventListener('click', previewAlarmSound);
 $('set-weekly-review').addEventListener('change', toggleReviewTimeRow);
 ['set-dark', 'set-theme-color', 'set-ui-style', 'set-compact'].forEach(id => $(id).addEventListener('change', previewAppearance));
 $('set-custom-color').addEventListener('input', previewAppearance);
-$('set-opacity').addEventListener('input', e => {
-  $('opacity-val').textContent = `${e.target.value}%`;
-  window.api.setOpacity(Number(e.target.value) / 100);   // live preview
-});
 $('sync-choose').addEventListener('click', chooseSyncFolder);
 $('backup-btn').addEventListener('click', backupNow);
 $('restore-btn').addEventListener('click', restoreBackup);
@@ -2379,7 +2972,10 @@ document.addEventListener('keydown', e => {
     e.preventDefault();
     undo();
   } else if (e.key === 'Escape') {
-    if (!$('tag-pop').classList.contains('hidden')) closeTagPop();
+    if (!$('report-modal').classList.contains('hidden')) closeReport();
+    else if (!$('alarm-ring-modal').classList.contains('hidden')) dismissAlarmRing();
+    else if (!$('tag-pop').classList.contains('hidden')) closeTagPop();
+    else if (!$('alarms-modal').classList.contains('hidden')) backOrCloseAlarms();
     else if (!$('update-modal').classList.contains('hidden')) closeUpdModal();
     else if (!$('help-modal').classList.contains('hidden')) closeHelp();
     else if (!$('streak-modal').classList.contains('hidden')) closeStreakModal();
@@ -2393,7 +2989,7 @@ document.addEventListener('keydown', e => {
 document.addEventListener('keydown', e => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (isTypingTarget(e.target)) return;
-  if (settingsOpen() || !$('streak-modal').classList.contains('hidden') || !$('help-modal').classList.contains('hidden') || !$('update-modal').classList.contains('hidden')) return;
+  if (settingsOpen() || !$('streak-modal').classList.contains('hidden') || !$('help-modal').classList.contains('hidden') || !$('update-modal').classList.contains('hidden') || !$('alarms-modal').classList.contains('hidden') || !$('alarm-ring-modal').classList.contains('hidden') || !$('report-modal').classList.contains('hidden')) return;
   const key = e.key;
   if (!['ArrowDown', 'ArrowUp', ' ', 'Delete', 'Enter'].includes(key)) return;
   if ((key === ' ' || key === 'Enter') && e.target && e.target.tagName === 'BUTTON' && !e.target.closest('#task-list, .list-tabs, .footer-bar')) return;

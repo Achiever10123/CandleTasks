@@ -28,11 +28,11 @@ test('several freezes cover several days in a row, the one after that breaks it'
   assert.equal(R.evaluate(s, '2026-11-22').broken, true);
 });
 test('completing after a freeze was used keeps the streak and records the frozen day', () => {
-  const s = mk();
+  const s = mk({ count: 4, best: 4 });                      // finishes on day 5: not a 3rd day, so nothing is earned
   const r = R.applyCompletion(s, THU);
   assert.deepEqual(r, { used: 1, reset: false, earned: false });
-  assert.equal(s.count, 6); assert.equal(s.freezes, 0); assert.equal(s.lastCompletedDate, THU);
-  assert.deepEqual(s.frozenDates, [WED]); assert.equal(s.best, 6);
+  assert.equal(s.count, 5); assert.equal(s.freezes, 0); assert.equal(s.lastCompletedDate, THU);
+  assert.deepEqual(s.frozenDates, [WED]); assert.equal(s.best, 5);
 });
 test('completing after the streak ran out restarts at 1 with no freezes, and reports a reset (so no "freeze used" toast)', () => {
   const s = mk();
@@ -45,13 +45,17 @@ test('the number of missed days beyond the freezes never leaks into "used"', () 
   const r = R.applyCompletion(s, '2026-11-30');           // 13 missed days
   assert.equal(r.used, 0); assert.equal(r.reset, true);
 });
-test('a freeze is earned on every 7th day, up to 3', () => {
-  let s = mk({ count: 6, lastCompletedDate: WED, freezes: 1 });
+test('a freeze is earned on every 3rd day, up to 3', () => {
+  assert.equal(R.FREEZE_EVERY, 3);
+  let s = mk({ count: 5, lastCompletedDate: WED, freezes: 1 });
   let r = R.applyCompletion(s, THU);
-  assert.equal(s.count, 7); assert.equal(r.earned, true); assert.equal(s.freezes, 2);
-  s = mk({ count: 13, lastCompletedDate: WED, freezes: 3 });
+  assert.equal(s.count, 6); assert.equal(r.earned, true); assert.equal(s.freezes, 2);
+  s = mk({ count: 8, lastCompletedDate: WED, freezes: 3 });               // a 3rd day, but the freezes are already full
   r = R.applyCompletion(s, THU);
-  assert.equal(s.count, 14); assert.equal(r.earned, false); assert.equal(s.freezes, 3);
+  assert.equal(s.count, 9); assert.equal(r.earned, false); assert.equal(s.freezes, 3);
+  s = mk({ count: 6, lastCompletedDate: WED, freezes: 1 });               // day 7 is no longer a freeze day
+  r = R.applyCompletion(s, THU);
+  assert.equal(s.count, 7); assert.equal(r.earned, false); assert.equal(s.freezes, 1);
 });
 test('a fresh start, no streak, and bad data are safe', () => {
   assert.deepEqual(R.evaluate({ count: 0, freezes: 2 }, FRI).alive, false);
@@ -73,5 +77,5 @@ test('works across month/year boundaries, DST and a clock moved back', () => {
   assert.deepEqual([back.alive, back.missed], [true, 0]);
 });
 test('nextFreezeDay', () => {
-  assert.deepEqual([0, 6, 7, 13, 14].map(R.nextFreezeDay), [7, 7, 14, 14, 21]);
+  assert.deepEqual([0, 6, 7, 13, 14].map(R.nextFreezeDay), [3, 9, 9, 15, 15]);
 });

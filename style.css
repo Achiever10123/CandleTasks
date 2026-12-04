@@ -1386,3 +1386,225 @@ body.ui-glass .modal-card::-webkit-scrollbar-thumb:hover { background:var(--acce
 .cal-grid, .cal-grid *, .cal-nav, .cal-nav *, .stats-view, .stats-view *, .modal-freeze, .modal-freeze *, .modal-tabs, .modal-tabs * { box-sizing:border-box; }
 .modal-card { overflow-x:hidden; }
 .modal-tabs { max-width:100%; }
+
+
+/* ══ Help: easier to read (same card size; the update dialog shares .help-card, so everything is scoped to #help-card) ══ */
+#help-card { padding:22px 18px 14px; gap:0; color:var(--text); font-size:13px; line-height:1.55; }
+#help-card .help-title { font-size:19px; font-weight:800; margin:0 0 4px; color:var(--text); }
+#help-card .help-lead { margin:0 0 12px; font-size:12px; line-height:1.5; color:var(--text-dim); }
+.help-sec { border-top:1px solid var(--border); }
+.help-sec > summary {
+  list-style:none; cursor:pointer; display:flex; align-items:center; gap:10px;
+  padding:12px 2px; font-size:14px; font-weight:700; color:var(--text); border-radius:6px; user-select:none;
+}
+.help-sec > summary::-webkit-details-marker { display:none; }
+.help-sec > summary::before {
+  content:''; flex:0 0 7px; width:7px; height:7px; margin:0 3px 0 1px;
+  border-right:2px solid var(--accent); border-bottom:2px solid var(--accent);
+  transform:rotate(-45deg); transition:transform .15s;
+}
+.help-sec[open] > summary::before { transform:rotate(45deg); }
+.help-sec > summary:hover { color:var(--accent); }
+.help-sec > summary:focus-visible { outline:2px solid var(--accent); outline-offset:1px; }
+.help-body { padding:0 2px 14px 20px; }
+#help-card .help-list { gap:10px; font-size:12.5px; line-height:1.55; }
+#help-card .help-list li { padding-left:14px; }
+#help-card .help-list li::before { top:.6em; }
+#help-card .help-list b { color:var(--text); }
+#help-card .help-keys { gap:9px; }
+#help-card .help-keys > div { font-size:12.5px; gap:12px; }
+#help-card .help-keys dt { flex:0 0 108px; }
+#help-card kbd { font-size:11px; padding:4px 7px; }
+.help-steps { margin:0 0 12px; padding:0; list-style:none; counter-reset:hs; display:flex; flex-direction:column; gap:9px; font-size:12.5px; line-height:1.55; }
+.help-steps li { counter-increment:hs; position:relative; padding-left:28px; }
+.help-steps li::before {
+  content:counter(hs); position:absolute; left:0; top:1px; width:19px; height:19px; border-radius:50%;
+  display:flex; align-items:center; justify-content:center; font-size:11px; font-weight:800;
+  background:var(--accent); color:#fff;
+}
+.help-steps b { color:var(--text); }
+.help-note { margin:8px 0 6px; font-size:12px; line-height:1.55; color:var(--text-dim); }
+.help-note code, .help-chips code {
+  font:inherit; font-size:11.5px; font-weight:700; padding:2px 6px; border-radius:4px;
+  background:var(--accent-bg); color:var(--accent); border:1px solid var(--accent-border);
+}
+.help-chips { display:flex; flex-wrap:wrap; gap:6px; }
+.help-chips code { display:inline-block; }
+body.ui-brutalism .help-sec > summary::before { border-color:var(--text); }
+body.ui-brutalism .help-steps li::before { border-radius:0; border:2px solid var(--border); }
+body.ui-brutalism .help-note code, body.ui-brutalism .help-chips code { border-radius:0; border:2px solid var(--border); background:var(--bg-3); color:var(--text); }
+body.ui-bento .help-note code, body.ui-bento .help-chips code { border-radius:7px; }
+body.ui-glass .help-sec { border-color:rgba(255,255,255,.14); }
+body.ui-glass.light .help-sec { border-color:rgba(60,50,120,.16); }
+
+
+/* ══ Alarms ══ */
+body.mini #alarm-btn { display:none !important; }
+#alarm-btn { position:relative; }
+#alarm-btn.has-alarms::after {
+  content:''; position:absolute; top:3px; right:3px; width:6px; height:6px; border-radius:50%;
+  background:var(--accent); box-shadow:0 0 0 2px var(--bg-2);
+}
+.alarm-form.hidden, .alarm-empty.hidden, .alarm-field.hidden, .alarms-view.hidden, .alarm-btn.hidden,
+.alarm-ring-note.hidden, .alarm-ring-more.hidden { display:none !important; }
+
+#alarms-card { padding:22px 18px 16px; gap:0; color:var(--text); font-size:13px; line-height:1.5; }
+#alarms-card .help-title { font-size:19px; font-weight:800; margin:0 0 4px; color:var(--text); }
+#alarms-card .help-lead { margin:0 0 14px; font-size:12px; line-height:1.5; color:var(--text-dim); }
+.alarms-view { display:flex; flex-direction:column; gap:14px; }
+.alarms-view > .help-title, .alarms-view > .help-lead { margin-bottom:0 !important; }
+.alarms-view .help-lead { margin-top:-10px; }
+
+.alarm-label-sm { font-size:10.5px; font-weight:800; letter-spacing:.07em; text-transform:uppercase; color:var(--text-dim); }
+
+/* Primary buttons and chips */
+.alarm-add {
+  display:flex; align-items:center; justify-content:center; gap:8px; width:100%; padding:11px 12px; cursor:pointer;
+  font:inherit; font-size:13.5px; font-weight:700; color:#fff; background:var(--accent); border:1px solid var(--accent);
+  border-radius:10px; box-shadow:0 2px 8px var(--accent-glow); transition:background .15s, transform .1s;
+}
+.alarm-add span { font-size:18px; line-height:1; font-weight:600; }
+.alarm-add:hover { background:var(--accent-2); }
+.alarm-add:active { transform:translateY(1px); }
+.alarm-quick { display:flex; flex-direction:column; gap:7px; }
+.alarm-chips { display:flex; flex-wrap:wrap; gap:7px; }
+.alarm-chip-btn {
+  font:inherit; font-size:12px; font-weight:600; padding:6px 12px; cursor:pointer; color:var(--accent);
+  background:var(--accent-bg); border:1px solid var(--accent-border); border-radius:999px; transition:background .15s, color .15s;
+}
+.alarm-chip-btn:hover { background:var(--accent); color:#fff; }
+.alarm-add:focus-visible, .alarm-chip-btn:focus-visible, .alarm-btn:focus-visible, .alarm-seg button:focus-visible,
+.alarm-day:focus-visible, .alarm-back:focus-visible, .alarm-item:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+
+/* List */
+.alarm-list { display:flex; flex-direction:column; gap:8px; }
+.alarm-sep { margin:6px 0 0; font-size:10.5px; font-weight:800; letter-spacing:.07em; text-transform:uppercase; color:var(--text-dim); }
+.alarm-item {
+  display:flex; align-items:center; gap:12px; padding:11px 12px; cursor:pointer;
+  background:var(--bg-2); border:1px solid var(--border); border-left:3px solid var(--accent);
+  border-radius:var(--radius-sm); transition:background .15s, border-color .15s;
+}
+.alarm-item:hover { background:var(--bg-3); }
+.alarm-item.off { border-left-color:var(--border); }
+.alarm-item.off .alarm-time, .alarm-item.off .alarm-name { opacity:.55; }
+.alarm-item.fresh { animation:alarmFresh 1.4s ease-out; }
+@keyframes alarmFresh { 0% { background:var(--accent-bg); box-shadow:0 0 0 2px var(--accent-border); } 100% { background:var(--bg-2); box-shadow:0 0 0 0 transparent; } }
+.alarm-time { flex:0 0 auto; min-width:66px; font-size:17px; font-weight:800; font-variant-numeric:tabular-nums; color:var(--accent); white-space:nowrap; }
+.alarm-main { flex:1 1 auto; min-width:0; display:flex; flex-direction:column; gap:3px; }
+.alarm-name { font-size:13px; font-weight:600; color:var(--text); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+.alarm-meta { display:flex; flex-wrap:wrap; align-items:center; gap:4px 7px; font-size:11.5px; line-height:1.4; color:var(--text-dim); }
+.alarm-tag { font-size:10.5px; font-weight:700; padding:1px 7px; border-radius:999px; color:var(--text-dim); background:var(--bg-3); border:1px solid var(--border); }
+.alarm-tag.link { color:var(--accent); background:var(--accent-bg); border-color:var(--accent-border); }
+.alarm-empty { display:flex; flex-direction:column; align-items:center; text-align:center; gap:4px; padding:18px 10px 8px; color:var(--text-dim); }
+.alarm-empty svg { color:var(--accent); opacity:.7; margin-bottom:4px; }
+.alarm-empty p { margin:0; font-size:13px; font-weight:600; color:var(--text); }
+.alarm-empty .alarm-empty-sub { font-size:12px; font-weight:400; color:var(--text-dim); max-width:240px; }
+
+/* Editor */
+.alarm-back {
+  align-self:flex-start; margin:-4px 0 -6px -4px; padding:4px 8px 4px 4px; cursor:pointer; font:inherit; font-size:12.5px; font-weight:600;
+  color:var(--accent); background:none; border:none; border-radius:6px;
+}
+.alarm-back:hover { background:var(--accent-bg); }
+.alarm-time-input {
+  box-sizing:border-box; width:100%; font:inherit; font-size:34px; font-weight:800; text-align:center; padding:10px 8px; letter-spacing:.02em;
+  color:var(--text); background:var(--bg-2); border:1px solid var(--border); border-radius:12px; color-scheme:dark;
+}
+body.light .alarm-time-input, body.light .alarm-field input, body.light .alarm-field select { color-scheme:light; }
+.alarm-time-input:focus, .alarm-field input:focus, .alarm-field select:focus { outline:none; border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-bg); }
+.alarm-preview { margin:-6px 0 0; text-align:center; font-size:12.5px; font-weight:600; line-height:1.4; color:var(--accent); min-height:18px; }
+.alarm-preview.bad { color:#e05555; }
+.alarm-field { display:flex; flex-direction:column; gap:6px; min-width:0; }
+.alarm-field input[type="text"], .alarm-field input[type="date"], .alarm-field select {
+  box-sizing:border-box; width:100%; min-width:0; font:inherit; font-size:13px; padding:8px 10px;
+  color:var(--text); background:var(--bg-2); border:1px solid var(--border); border-radius:var(--radius-sm); color-scheme:dark;
+}
+.alarm-seg { display:grid; grid-template-columns:repeat(4, 1fr); gap:3px; padding:3px; background:var(--bg-2); border:1px solid var(--border); border-radius:10px; }
+.alarm-seg button {
+  font:inherit; font-size:12px; font-weight:600; padding:7px 2px; cursor:pointer; color:var(--text-dim); background:none; border:none; border-radius:7px;
+  transition:background .15s, color .15s;
+}
+.alarm-seg button:hover { color:var(--text); }
+.alarm-seg button.on { background:var(--accent); color:#fff; box-shadow:0 1px 4px var(--accent-glow); }
+.alarm-date-row { display:flex; gap:7px; align-items:center; }
+.alarm-date-row input { flex:1 1 auto; }
+.alarm-date-row .alarm-chip-btn { flex:0 0 auto; padding:7px 10px; border-radius:var(--radius-sm); }
+.alarm-days { display:grid; grid-template-columns:repeat(7, 1fr); gap:5px; }
+.alarm-day {
+  aspect-ratio:1; min-width:0; font:inherit; font-size:12.5px; font-weight:700; cursor:pointer; color:var(--text-dim);
+  background:var(--bg-2); border:1px solid var(--border); border-radius:50%; transition:background .15s, color .15s;
+}
+.alarm-day:hover { background:var(--bg-3); color:var(--text); }
+.alarm-day.on { background:var(--accent); border-color:var(--accent); color:#fff; }
+.alarm-switch-row { display:flex; align-items:center; justify-content:space-between; gap:10px; font-size:13px; color:var(--text); }
+.alarm-actions { display:flex; align-items:center; gap:8px; padding-top:4px; }
+.alarm-spacer { flex:1 1 auto; }
+.alarm-btn {
+  font:inherit; font-size:13px; font-weight:600; padding:8px 14px; cursor:pointer; color:var(--text);
+  background:none; border:1px solid var(--border); border-radius:var(--radius-sm); transition:background .15s;
+}
+.alarm-btn:hover { background:var(--bg-3); }
+.alarm-btn.primary { color:#fff; background:var(--accent); border-color:var(--accent); box-shadow:0 2px 6px var(--accent-glow); }
+.alarm-btn.primary:hover { background:var(--accent-2); }
+.alarm-btn.danger { color:#e05555; border-color:transparent; padding-left:4px; padding-right:4px; }
+.alarm-btn.danger:hover { background:rgba(224,85,85,.12); }
+.alarm-btn.wide { width:100%; padding:11px 12px; font-size:14px; }
+
+/* Ringing */
+.alarm-ring-card { width:300px; align-items:stretch; text-align:center; gap:6px; padding:26px 20px 18px; }
+.alarm-ring-icon { position:relative; align-self:center; display:flex; align-items:center; justify-content:center; width:60px; height:60px; margin-bottom:6px; color:var(--accent); }
+.alarm-ring-icon svg { position:relative; z-index:1; animation:alarmShake .9s ease-in-out infinite; transform-origin:50% 8%; }
+.alarm-pulse { position:absolute; inset:0; border-radius:50%; background:var(--accent-bg); border:1px solid var(--accent-border); animation:alarmPulse 1.6s ease-out infinite; }
+@keyframes alarmPulse { 0% { transform:scale(.8); opacity:.9; } 100% { transform:scale(1.5); opacity:0; } }
+@keyframes alarmShake { 0%,100% { transform:rotate(0); } 15% { transform:rotate(14deg); } 30% { transform:rotate(-12deg); } 45% { transform:rotate(9deg); } 60% { transform:rotate(-6deg); } 75% { transform:rotate(0); } }
+.alarm-ring-time { margin:0; font-size:34px; font-weight:800; line-height:1.1; font-variant-numeric:tabular-nums; color:var(--text); }
+.alarm-ring-title { margin:2px 0 0; font-size:16px; font-weight:700; color:var(--text); overflow-wrap:anywhere; }
+.alarm-ring-note { margin:4px 0 0; font-size:12.5px; line-height:1.5; color:var(--text-dim); overflow-wrap:anywhere; }
+.alarm-ring-more { margin:2px 0 0; font-size:11.5px; color:var(--accent); font-weight:600; }
+.alarm-ring-card .alarm-btn.primary { margin-top:14px; }
+.alarm-ring-card .alarm-btn:not(.primary) { margin-top:8px; }
+.alarm-snooze { display:flex; align-items:center; justify-content:center; gap:7px; margin-top:12px; font-size:12px; color:var(--text-dim); }
+@media (prefers-reduced-motion:reduce) { .alarm-ring-icon svg, .alarm-pulse, .alarm-item.fresh { animation:none; } }
+
+/* UI styles */
+body.ui-brutalism .alarm-item, body.ui-brutalism .alarm-seg, body.ui-brutalism .alarm-time-input { border-width:2px; border-radius:0; }
+body.ui-brutalism .alarm-field input, body.ui-brutalism .alarm-field select, body.ui-brutalism .alarm-btn, body.ui-brutalism .alarm-add,
+body.ui-brutalism .alarm-chip-btn, body.ui-brutalism .alarm-tag, body.ui-brutalism .alarm-seg button { border-width:2px; border-radius:0; box-shadow:none; }
+body.ui-brutalism .alarm-day { border-width:2px; border-radius:0; }
+body.ui-bento .alarm-item, body.ui-bento .alarm-time-input { border-radius:12px; }
+body.ui-bento .alarm-field input, body.ui-bento .alarm-field select, body.ui-bento .alarm-btn { border-radius:9px; }
+body.ui-glass .alarm-item, body.ui-glass .alarm-seg, body.ui-glass .alarm-time-input, body.ui-glass .alarm-day { background:rgba(255,255,255,.07); }
+
+
+/* ══ Pause, task alarm button, Report ══ */
+.flame-icon.paused { opacity:.6; }
+.modal-pause { display:flex; align-items:center; justify-content:center; gap:10px; margin:-2px 0 10px; padding:0 4px; max-width:100%; box-sizing:border-box; }
+.modal-pause.hidden { display:none !important; }
+.pause-note { flex:1 1 auto; min-width:0; font-size:11px; line-height:1.4; color:var(--text-dim); text-align:left; }
+.pause-btn {
+  flex:0 0 auto; font:inherit; font-size:11.5px; font-weight:700; padding:5px 11px; cursor:pointer; border-radius:999px;
+  color:var(--accent); background:var(--accent-bg); border:1px solid var(--accent-border); transition:background .15s, color .15s;
+}
+.pause-btn:hover, .pause-btn.on { background:var(--accent); color:#fff; }
+.pause-btn:focus-visible { outline:2px solid var(--accent); outline-offset:2px; }
+body.ui-brutalism .pause-btn { border-radius:0; border-width:2px; }
+
+.task-act.alarm.on svg { fill:currentColor; }
+
+.report-card { width:330px; align-items:stretch; text-align:left; gap:12px; padding:22px 18px 16px; max-height:calc(100vh - 24px); overflow-y:auto; box-sizing:border-box; }
+.report-card .help-title { margin:0; font-size:19px; font-weight:800; color:var(--text); }
+.report-card .help-lead { margin:-6px 0 0; font-size:12px; line-height:1.5; color:var(--text-dim); }
+.report-seg { grid-template-columns:repeat(2, 1fr); }
+.report-card .alarm-field input[type="text"], .report-card .alarm-field textarea {
+  box-sizing:border-box; width:100%; min-width:0; font:inherit; font-size:13px; padding:8px 10px; resize:vertical;
+  color:var(--text); background:var(--bg-2); border:1px solid var(--border); border-radius:var(--radius-sm);
+}
+.report-card .alarm-field textarea { line-height:1.45; min-height:60px; }
+.report-card .alarm-field input:focus, .report-card .alarm-field textarea:focus { outline:none; border-color:var(--accent); box-shadow:0 0 0 3px var(--accent-bg); }
+.report-card .alarm-check { font-size:12px; line-height:1.4; color:var(--text-dim); align-items:flex-start; }
+.report-card .alarm-check input { margin-top:2px; }
+.report-card .alarm-preview { margin:0; text-align:left; }
+#report-error.hidden { display:none !important; }
+body.ui-brutalism .report-card .alarm-field input, body.ui-brutalism .report-card .alarm-field textarea { border-width:2px; border-radius:0; }
+body.ui-bento .report-card .alarm-field input, body.ui-bento .report-card .alarm-field textarea { border-radius:9px; }
+body.mini .task-act.alarm { display:none !important; }     /* the mini window is too small for the alarm screens */
